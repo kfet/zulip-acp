@@ -110,7 +110,7 @@ func TestFooterMarksACancelledSchedule(t *testing.T) {
 	}
 }
 
-func TestFooterHasNoMarkerWhenNothingChanged(t *testing.T) {
+func TestFooterShowsPendingWhenNothingChanged(t *testing.T) {
 	cases := map[string]func(lh *loopHarness, tok string){
 		"untouched": func(*loopHarness, string) {},
 		"armed and cancelled": func(lh *loopHarness, tok string) {
@@ -130,8 +130,8 @@ func TestFooterHasNoMarkerWhenNothingChanged(t *testing.T) {
 			mustSchedule(t, lh.h, tok, "pending", fireEpoch.Add(time.Hour))
 			setup(lh, tok)
 			lh.deliverTurn(t, "loopback", mention("hi"))
-			if id, body := lh.z.markerMsg(); id != 0 {
-				t.Fatalf("unexpected marker: %q", body)
+			if _, body := lh.z.markerMsg(); !strings.HasSuffix(body, "*⏰ 1 pending · next <time:2026-09-01T13:00:00Z>*") {
+				t.Fatalf("footer = %q", body)
 			}
 			if !strings.Contains(strings.Join(lh.z.stored(), "\n"), "done") {
 				t.Fatal("the turn did not answer")
@@ -368,5 +368,17 @@ func TestAlarmFailuresAreSwallowed(t *testing.T) {
 	lh.h.markArmed(context.Background(), st, pending, 9)
 	if added, _ := lh.z.reactions(); len(added) != len(before) {
 		t.Fatalf("reacted without a record: %v", added)
+	}
+}
+
+func TestSchedMarkerIdlePending(t *testing.T) {
+	h := &Handler{}
+	if got := h.schedMarker(&schedTurn{}, nil); got != "" {
+		t.Fatalf("marker with nothing pending = %q", got)
+	}
+	soon := fireEpoch.Add(time.Hour)
+	got := h.schedMarker(&schedTurn{}, []schedule.Item{{ID: "a", At: soon.Add(time.Hour)}, {ID: "b", At: soon}})
+	if want := "⏰ 2 pending · next <time:2026-09-01T13:00:00Z>"; got != want {
+		t.Fatalf("marker = %q, want %q", got, want)
 	}
 }

@@ -2222,7 +2222,9 @@ The user must also see a change WITHOUT asking (`internal/handler/schedmark.go`)
 - A turn that changed the schedule set says so in its footer: `⏰ +1 → <time:…>`
   (with `· N pending` for the OTHER pending ones), `⏰ +2 → <time:earliest>`,
   `⏰ −1 · N pending`, or `⏰ fired · N pending` for a turn a schedule started.
-  A turn that changed nothing has no marker. The changes are recorded in the
+  A turn that changed nothing still shows `⏰ N pending · next <time:soonest>`
+  while anything is pending, so a schedule stays visible after the reply that
+  armed it scrolls away; with nothing pending there is no marker. The changes are recorded in the
   Handler's own `Schedule` / `Unschedule`, which every path goes through.
 - The reply that armed a schedule carries an :alarm_clock: reaction. It goes
   when the schedule is cancelled, fires as a one-shot, or is dropped because

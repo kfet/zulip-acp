@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Every turn footer shows `⏰ N pending · next <time>` while the conversation has a pending schedule, so a schedule stays visible after the reply that armed it scrolls away.
+
 ## [0.84.15] - 2026-11-27
 
 ### Fixed

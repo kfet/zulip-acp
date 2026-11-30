@@ -7,8 +7,10 @@
 // through — the agent's tools and the `!unschedule` command alike — so
 // no change can bypass them.
 //
-// A turn that changed nothing gets no marker. A footer that always
-// talks about schedules is a footer nobody reads.
+// A turn that changed nothing still says what is pending, so a
+// schedule stays visible after the reply that armed it scrolls away.
+// The footer talks about schedules whenever something is pending, and
+// only then: with nothing pending there is no segment.
 package handler
 
 import (
@@ -84,9 +86,11 @@ func (h *Handler) noteCancelled(token, id string) {
 	st.cancelled++
 }
 
-// schedMarker renders the footer segment for st, or "" when the turn
-// changed nothing. pending is what is armed in the conversation now.
+// schedMarker renders the footer segment for st. pending is what is
+// armed in the conversation now. A turn that changed nothing gets the
+// pending count and the soonest due time, or "" when nothing is pending.
 //
+//	⏰ 2 pending · next <time:…>
 //	⏰ +1 → <time:…> · 2 pending
 //	⏰ −1 · 2 pending
 //	⏰ fired · 1 pending
@@ -98,7 +102,10 @@ func (h *Handler) schedMarker(st *schedTurn, pending []schedule.Item) string {
 	fired, armed, cancelled := st.fired, append([]schedule.Item(nil), st.armed...), st.cancelled
 	h.schedMu.Unlock()
 	if !fired && len(armed) == 0 && cancelled == 0 {
-		return ""
+		if len(pending) == 0 {
+			return ""
+		}
+		return fmt.Sprintf("⏰ %d pending · next %s", len(pending), zulipTime(earliest(pending)))
 	}
 	parts := []string{"⏰"}
 	if fired {
@@ -106,13 +113,7 @@ func (h *Handler) schedMarker(st *schedTurn, pending []schedule.Item) string {
 	}
 	others := len(pending)
 	if len(armed) > 0 {
-		earliest := armed[0].At
-		for _, it := range armed[1:] {
-			if it.At.Before(earliest) {
-				earliest = it.At
-			}
-		}
-		parts = append(parts, fmt.Sprintf("+%d → %s", len(armed), zulipTime(earliest)))
+		parts = append(parts, fmt.Sprintf("+%d → %s", len(armed), zulipTime(earliest(armed))))
 		for _, it := range armed {
 			if containsItem(pending, it.ID) {
 				others--
@@ -130,6 +131,17 @@ func (h *Handler) schedMarker(st *schedTurn, pending []schedule.Item) string {
 		out += fmt.Sprintf(" · %d pending", others)
 	}
 	return out
+}
+
+// earliest is the soonest due time in items, which must not be empty.
+func earliest(items []schedule.Item) time.Time {
+	t := items[0].At
+	for _, it := range items[1:] {
+		if it.At.Before(t) {
+			t = it.At
+		}
+	}
+	return t
 }
 
 // zulipTime renders t as a Zulip global time, which every client shows
