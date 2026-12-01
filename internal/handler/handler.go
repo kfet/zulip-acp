@@ -647,6 +647,10 @@ type Handler struct {
 	// outOfBand marks, per conversation token, a turn that already put
 	// something in the topic through the post or send_file tool.
 	outOfBand sync.Map
+	// loginTokens maps a per-sender login token (see loginToken) to the
+	// conversation token it was made from, so the broker's out-of-band
+	// login result posts into the right topic.
+	loginTokens sync.Map
 
 	// viewArmed is true while a debounced view refresh is pending.
 	viewArmed atomic.Bool

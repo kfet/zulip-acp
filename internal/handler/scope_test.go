@@ -217,6 +217,15 @@ func TestAgentCwdLoginIsPerSender(t *testing.T) {
 	if !hh.h.cfg.Commands.HasPending(loginToken(key.Token(), humanID)) || hh.h.cfg.Commands.HasPending(key.Token()) {
 		t.Fatal("the login is not the sender's")
 	}
+	// The broker's out-of-band login result is posted with the login
+	// token; it must land in the conversation itself.
+	hh.z.reset()
+	if err := hh.h.PostTo(loginToken(key.Token(), humanID), "✅ Signed in to anthropic."); err != nil {
+		t.Fatalf("PostTo login token: %v", err)
+	}
+	if !strings.Contains(strings.Join(hh.z.stored(), "\n"), "Signed in") {
+		t.Fatalf("out-of-band login post: %q", hh.z.stored())
+	}
 	hh.deliverDM(t, otherID, "https://example.com/not-a-paste", humanID, botID, otherID)
 	if len(hh.a.prompts) != 1 {
 		t.Fatalf("another user's message was eaten: %q", hh.a.prompts)

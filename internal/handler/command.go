@@ -711,6 +711,9 @@ func (h *Handler) loginScope(_ context.Context, in *convo.In) convo.Verdict {
 	}
 	tok := loginToken(in.Token, md.m.SenderID)
 	if command.IsLoginCommand(in.Text) || h.cfg.Commands.HasPending(tok) {
+		if in.Token != "" {
+			h.loginTokens.Store(tok, in.Token)
+		}
 		in.Token = tok
 	}
 	return convo.Pass

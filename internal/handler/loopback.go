@@ -249,6 +249,9 @@ func (h *Handler) PostTo(token, text string) error {
 // needs them to act on its own post — for example, to add the choice
 // emoji to a question with the `react` tool.
 func (h *Handler) PostToIDs(token, text string) ([]string, error) {
+	if base, ok := h.loginTokens.Load(token); ok {
+		token = base.(string)
+	}
 	key, err := journal.ParseToken(token)
 	if err != nil {
 		return nil, err
