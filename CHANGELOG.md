@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- acp-kit v0.53.0: the background login wait runs only for agents that announce `_meta.auth.wait`, and an agent announcing `_meta.auth.classify` decides whether a message during a login is a paste; chat is forwarded instead of being swallowed.
+
 ## [0.84.17] - 2026-12-01
 
 ### Fixed
