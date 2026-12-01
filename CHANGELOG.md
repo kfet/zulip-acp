@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.84.17] - 2026-12-01
+
 ### Fixed
 
 - Login: when a `!login` finishes out of band (device code, or a browser on the agent host), the relay now says "Signed in to <provider>." (or the error) in the topic and the next message reaches the agent instead of being taken as the paste. A non-code message sent while a login waits goes to the agent with a reminder. acp-kit v0.52.4; needs a fir with `_meta.auth.wait` (1.76.0+), older fir keeps the paste-only behaviour.
