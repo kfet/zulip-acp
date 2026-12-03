@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.84.19] - 2026-12-03
+
 ### Fixed
 
 - A quick reply, and the turn that supersedes it, now find the topic by conversation id. A topic renamed while the reply ran no longer gets a stray topic under the old name, and a retired conversation gets no reply.
