@@ -2399,7 +2399,8 @@ func (h *Handler) NotifyBusy(ctx context.Context, text string) int {
 	for _, c := range h.cfg.Journal.Convs() {
 		for _, k := range h.turnKeys(c.ID) {
 			if _, ok := h.convo.Active().Get(k); ok {
-				h.reply(ctx, h.cfg.Journal.Current(c.Key), text)
+				// c is a fresh snapshot, so c.Key is the topic as it is now.
+				h.reply(ctx, c.Key, text)
 				n++
 				break
 			}

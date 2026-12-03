@@ -601,6 +601,23 @@ func (j *Journal) Current(k Key) Key {
 	return k
 }
 
+// CurrentByID returns the key the journal holds now for conversation
+// convID. ok is false when the conversation is unknown or retired.
+//
+// Work that outlives the message which started it (a quick reply, a
+// notice) must post by conv-id, not by key: a topic renamed meanwhile
+// leaves the old key unknown, and Current would hand it back, so Zulip
+// would start a stray topic under the old name.
+func (j *Journal) CurrentByID(convID string) (Key, bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	c, ok := j.byID[convID]
+	if !ok || c.Retired {
+		return Key{}, false
+	}
+	return c.Key, true
+}
+
 // LookupID returns the conversation with the given conv-id, if known.
 //
 // This is the reverse of the usual direction and exists for exactly one

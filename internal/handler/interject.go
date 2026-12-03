@@ -38,20 +38,32 @@ func (h *Handler) interject(ctx context.Context, r routed, msgID int64) bool {
 		rep, err := ij.Ask(actx, key, h.sessionCwd(key), sid, r.prompt)
 		cancel()
 		release()
+		// Re-read the conversation by id: the topic can be renamed while
+		// the side question runs, and the old key would make a stray
+		// topic. A gone or retired conversation gets no post, but an
+		// abort still stops the turn: Stop acts on the session key.
+		conv := r.conv
+		k, live := h.cfg.Journal.CurrentByID(conv.ID)
+		conv.Key = k
+		if !live {
+			h.cfg.Logf("handler: interject in %s posts nothing: conversation gone or retired", conv.ID)
+		}
 		if err != nil {
-			h.cfg.Logf("handler: interject in %s failed, superseding the turn: %v", r.conv.ID, err)
-			h.startTurn(ctx, r.conv, r.prompt, r.addressed, msgID)
+			h.cfg.Logf("handler: interject in %s failed, superseding the turn: %v", conv.ID, err)
+			if live {
+				h.startTurn(ctx, conv, r.prompt, r.addressed, msgID)
+			}
 			return
 		}
-		if rep.Text != "" {
-			h.reply(ctx, h.cfg.Journal.Current(r.conv.Key), rep.Text+"\n\n"+rep.Tag())
+		if live && rep.Text != "" {
+			h.reply(ctx, conv.Key, rep.Text+"\n\n"+rep.Tag())
 		}
 		switch rep.Action {
 		case interject.Inform:
 			// Delivered: the running turn already has it. Otherwise
 			// supersede the turn, as before; Take carries the side Q&A.
-			if !rep.Delivered {
-				h.startTurn(ctx, r.conv, r.prompt, r.addressed, msgID)
+			if live && !rep.Delivered {
+				h.startTurn(ctx, conv, r.prompt, r.addressed, msgID)
 			}
 		case interject.Abort:
 			h.convo.Active().Stop(ctx, key)

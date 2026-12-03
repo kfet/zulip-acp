@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/kfet/acp-kit/client"
 	"github.com/kfet/acp-kit/interject"
+	"github.com/kfet/zulip-acp/internal/journal"
 	"github.com/kfet/zulip-acp/internal/zulipproto"
 )
 
@@ -21,8 +23,8 @@ type ijAgent struct {
 	forkErr error
 	sink    client.SessionUpdateSink
 	asked   []string
-	// during runs inside the fork's prompt.
-	during func()
+	// during runs inside the fork's prompt; onFork inside ForkSession.
+	during, onFork func()
 	// steer advertises _fir/session/steer; ext logs its calls.
 	steer bool
 	ext   []map[string]any
@@ -43,6 +45,9 @@ func (a *ijAgent) ExtMethod(_ context.Context, _ acp.SessionId, _ string, p map[
 }
 
 func (a *ijAgent) ForkSession(_ context.Context, _ string, parent acp.SessionId, _ string, sink client.SessionUpdateSink) (acp.SessionId, error) {
+	if a.onFork != nil {
+		a.onFork()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.forkErr != nil {
@@ -220,5 +225,117 @@ func TestInterjectSkipsIdleConversation(t *testing.T) {
 	hh.deliver(t, "busy", "two")
 	if len(ij.asked) != 0 || len(agent.promptList()) != 2 {
 		t.Fatalf("asked %q, prompts %q", ij.asked, agent.promptList())
+	}
+}
+
+// A topic renamed while the side question runs: the quick reply must
+// land in the NEW topic, never make a stray topic under the old name.
+func TestInterjectReplyFollowsRenamedTopic(t *testing.T) {
+	ij := &ijAgent{out: "Half done.\n1 9"}
+	hh, agent := interjectHarness(t, ij)
+	ij.during = func() {
+		if _, ok, err := hh.j.Rename(4, "busy", "busy renamed"); !ok || err != nil {
+			t.Errorf("Rename: %v %v", ok, err)
+		}
+	}
+	hh.h.Handle(context.Background(), busyMsg("how far along?"))
+	hh.h.ops.Wait()
+	id := hh.z.lastID()
+	hh.z.mu.Lock()
+	topic := hh.z.topics[id]
+	hh.z.mu.Unlock()
+	if !strings.Contains(hh.z.body(id), "Half done.") || topic != "busy renamed" {
+		t.Fatalf("quick reply %q went to topic %q", hh.z.body(id), topic)
+	}
+	close(agent.block)
+	hh.idle(t)
+}
+
+// A conversation retired while the side question runs gets no reply:
+// posting it would start a stray topic.
+func TestInterjectReplyDroppedForRetiredConv(t *testing.T) {
+	ij := &ijAgent{out: "Half done.\n1 9"}
+	hh, agent := interjectHarness(t, ij)
+	ij.during = func() {
+		if _, _, _, err := hh.j.Retire(journal.Key{StreamID: 4, Topic: "busy"}); err != nil {
+			t.Errorf("Retire: %v", err)
+		}
+	}
+	hh.h.Handle(context.Background(), busyMsg("how far along?"))
+	hh.h.ops.Wait()
+	for _, b := range hh.z.stored() {
+		if strings.Contains(b, "Half done.") {
+			t.Fatalf("reply posted for a retired conversation: %q", b)
+		}
+	}
+	if !hh.logged("conversation gone or retired") {
+		t.Fatalf("drop not logged: %v", hh.logs)
+	}
+	close(agent.block)
+	hh.idle(t)
+}
+
+// The superseding turn after a rename runs in the NEW topic too.
+func TestInterjectFallbackFollowsRenamedTopic(t *testing.T) {
+	ij := &ijAgent{out: "Switching.\n2 9"}
+	hh, agent := interjectHarness(t, ij)
+	agent.mu.Lock()
+	agent.block = nil
+	agent.mu.Unlock()
+	ij.during = func() {
+		if _, ok, err := hh.j.Rename(4, "busy", "busy renamed"); !ok || err != nil {
+			t.Errorf("Rename: %v %v", ok, err)
+		}
+	}
+	hh.h.Handle(context.Background(), busyMsg("do B instead"))
+	hh.idle(t)
+	id := hh.z.lastID()
+	hh.z.mu.Lock()
+	topic := hh.z.topics[id]
+	hh.z.mu.Unlock()
+	if !strings.Contains(hh.z.body(id), "main answer") || topic != "busy renamed" {
+		t.Fatalf("superseding answer %q went to topic %q", hh.z.body(id), topic)
+	}
+}
+
+// An abort still stops the turn when the conversation was retired
+// mid-fork; only the post is dropped.
+func TestInterjectAbortStopsRetiredConv(t *testing.T) {
+	ij := &ijAgent{out: "Stopping.\n3 9"}
+	hh, agent := interjectHarness(t, ij)
+	ij.during = func() {
+		if _, _, _, err := hh.j.Retire(journal.Key{StreamID: 4, Topic: "busy"}); err != nil {
+			t.Errorf("Retire: %v", err)
+		}
+	}
+	hh.h.Handle(context.Background(), busyMsg("stop"))
+	hh.h.ops.Wait()
+	if n := hh.cancelCount(); n != 1 {
+		t.Fatalf("cancels = %d, want 1", n)
+	}
+	for _, b := range hh.z.stored() {
+		if strings.Contains(b, "Stopping.") {
+			t.Fatalf("reply posted for a retired conversation: %q", b)
+		}
+	}
+	close(agent.block)
+	hh.idle(t)
+}
+
+// A failed fork on a retired conversation starts no superseding turn.
+func TestInterjectFallbackSkipsRetiredConv(t *testing.T) {
+	ij := &ijAgent{forkErr: errors.New("no fork")}
+	hh, agent := interjectHarness(t, ij)
+	ij.onFork = func() {
+		if _, _, _, err := hh.j.Retire(journal.Key{StreamID: 4, Topic: "busy"}); err != nil {
+			t.Errorf("Retire: %v", err)
+		}
+	}
+	hh.h.Handle(context.Background(), busyMsg("do B instead"))
+	hh.h.ops.Wait()
+	close(agent.block)
+	hh.idle(t)
+	if p := agent.promptList(); len(p) != 1 {
+		t.Fatalf("prompts = %q, want only the first", p)
 	}
 }

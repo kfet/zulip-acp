@@ -503,6 +503,31 @@ func TestLookupID(t *testing.T) {
 	}
 }
 
+// TestCurrentByID: a conv-id follows its topic through a rename, and
+// an unknown or retired conversation does not resolve.
+func TestCurrentByID(t *testing.T) {
+	j, _ := tmpJournal(t)
+	c, err := j.Ensure(Channel(4, "old"))
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	if _, ok, err := j.Rename(4, "old", "new"); !ok || err != nil {
+		t.Fatalf("Rename: %v %v", ok, err)
+	}
+	if k, ok := j.CurrentByID(c.ID); !ok || k.Topic != "new" {
+		t.Fatalf("CurrentByID = %+v, %v", k, ok)
+	}
+	if _, ok := j.CurrentByID("cnope"); ok {
+		t.Fatal("an unknown conv-id must not resolve")
+	}
+	if _, _, _, err := j.Retire(Channel(4, "new")); err != nil {
+		t.Fatalf("Retire: %v", err)
+	}
+	if _, ok := j.CurrentByID(c.ID); ok {
+		t.Fatal("a retired conversation must not resolve")
+	}
+}
+
 // TestOptsTracking is SetTail's counterpart for the `!opts` control
 // message: same shape, separate lifecycle. The panel outlives every
 // turn in the conversation, so a streaming turn must not be able to
