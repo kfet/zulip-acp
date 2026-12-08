@@ -1,0 +1,44 @@
+#!/bin/bash
+# make wrapper: keeps parallel agent builds from starving the box.
+# - top-level make only: waits for one of $MAKE_SLOTS global slots (flock)
+# - runs at nice 19 + idle I/O, so the relay/zulip/chat stay responsive
+# - -j is a fixed share: nproc / $MAKE_SLOTS (min 1), not load-based
+# - nested $(MAKE) calls (MAKELEVEL set; MAKE=this wrapper) skip the slot but -j is capped
+# Opt out: MAKE_WRAP=0 make ...
+self=$(readlink -f "$0")
+REAL=
+IFS=: read -ra dirs <<<"$PATH"
+for d in "${dirs[@]}"; do
+  c="$d/make"
+  [ -x "$c" ] || continue
+  [ "$(readlink -f "$c")" = "$self" ] && continue
+  REAL=$c; break
+done
+[ -n "$REAL" ] || { echo "make-wrap: no other make on PATH" >&2; exit 127; }
+[ "$MAKE_WRAP" = 0 ] && exec "$REAL" "$@"
+# Nested $(MAKE) (top level sets MAKE=this wrapper): no slot, -j capped.
+[ -n "$MAKELEVEL" ] && exec "$REAL" "$@" ${MAKE_WRAP_J:+-j$MAKE_WRAP_J}
+
+ncpu=$(nproc)
+slots=${MAKE_SLOTS:-2}
+lockdir=${XDG_RUNTIME_DIR:-/tmp}/make-slots
+mkdir -p "$lockdir"
+
+# Wait for a free slot.
+while :; do
+  for i in $(seq 1 "$slots"); do
+    exec 9>"$lockdir/$i"
+    flock -n 9 && break 2
+  done
+  [ -z "$warned" ] && echo "make-wrap: $slots builds already run, waiting for a slot..." >&2 && warned=1
+  sleep 3
+done
+
+load=$(cut -d' ' -f1 /proc/loadavg)
+j=$(awk -v n="$ncpu" -v s="$slots" 'BEGIN{m=int(n/s); if(m<1)m=1; print m}')  # fixed share, not load-based
+export GOFLAGS="${GOFLAGS:+$GOFLAGS }-p=$j"
+export GOMAXPROCS=${GOMAXPROCS:-$j} MAKE_WRAP_J=$j
+echo "make-wrap: slot $i/$slots, load $load, -j$j, nice 19" >&2
+
+# The last -j on the command line wins in GNU make, so ours goes last.
+exec nice -n 19 ionice -c3 "$REAL" "$@" -j"$j" MAKE="$self"

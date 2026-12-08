@@ -380,3 +380,13 @@ first even when a session is live, and `!status` shows no session. Fix:
 resolve the live session from the sender's own session key. The fix belongs
 in acp-kit, so `poe-acp` gets it too. The loopback lookup above has the same
 cause but lives in this repo; fix each on its own.
+
+## Handler tests: `deliverDM` waits on a wall-clock deadline
+
+`deliverDM` (internal/handler/dm_test.go) gives `WaitIdle` a fixed 10 s
+deadline. On 2026-12-08, with the build host at load 15, `make all` failed once on
+`TestWidgetRefusalIsToldFromAnUnreachableServer` ("turn did not finish:
+context deadline exceeded", 35 s wall time). 300+ later runs, also under CPU
+hogs, passed. This breaks the repo rule against wall-clock waits in tests.
+Fix: wait on a turn-done signal from the harness, with no deadline (the
+`go test -timeout` catches a real hang).

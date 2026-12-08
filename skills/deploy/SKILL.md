@@ -230,6 +230,40 @@ macOS: a launchd user agent, same shape as poe-acp's `deploy` skill — wrap in
 `sh -c 'set -a; . ~/.config/zulip-acp/env; set +a; exec /opt/homebrew/bin/zulip-acp --config ~/.config/zulip-acp/config.json'`,
 set `PATH` to include the agent binary dir, `RunAtLoad`+`KeepAlive` true.
 
+### 4b. Build throttle (converge installs it; idempotent)
+
+Why: parallel worktree agents each ran `make all` at full width. The box
+went to load 34 on 4 cores and the relay stopped answering chat. The relay
+must win the CPU over agent builds.
+
+`scripts/converge.sh` installs these files from `scripts/throttle/` on every
+host. A host that has them already stays byte-for-byte unchanged.
+
+| File | Linux | macOS |
+|---|---|---|
+| `~/.config/systemd/user/agents.slice` (`CPUWeight=20 IOWeight=20 MemoryHigh=60% MemorySwapMax=2G`) | yes | no (no slice) |
+| `~/.config/systemd/user/<unit>.service.d/priority.conf` (`CPUWeight=1000 IOWeight=1000`) | yes | no |
+| `~/.local/bin/make` wrapper | `make.linux` | `make.darwin` |
+
+A slice or drop-in change needs only `systemctl --user daemon-reload`; it
+never restarts the relay. The fir `wt` skill starts worktree agents in
+`agents.slice` (a separate fir change); this repo only installs the slice.
+
+The wrapper queues top-level builds into `MAKE_SLOTS` slots (default 2),
+sets `-j` and `GOFLAGS=-p` to a fixed share (`nproc / MAKE_SLOTS`, not
+load-based), and runs the build at low priority. The top level passes
+`MAKE=<wrapper>` and exports `MAKE_WRAP_J`, so a nested `$(MAKE)`
+(`MAKELEVEL` set) takes no slot but its `-j` is capped at the same share.
+`MAKE_WRAP=0` goes straight to the real make. Bench: 2 concurrent fir `make all` at nice 19 kept chat p99
+latency at 4 ms, so keep the default of 2.
+
+macOS differences (`make.darwin`, tested on a real Mac): the real make is the
+next `make` on `PATH` after the wrapper; cores from `sysctl -n hw.ncpu`; load
+from `sysctl -n vm.loadavg`; slots in `$TMPDIR`; `taskpolicy -b` instead of
+nice+ionice. The slot lock is a kernel `flock(2)` lock: `flock(1)` if it is
+installed, else perl's `flock` on the same fd. A killed build releases its
+slot automatically — no stale lock files.
+
 ### 5. Verify end-to-end (do NOT trust the process being up)
 
 ```bash

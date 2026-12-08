@@ -24,7 +24,7 @@ WANT=0.62.0 FIRV=1.42.0 REV=1111111111111111111111111111111111111111
 
 # A private repo copy, so the test owns dist.lock.
 mkdir -p "$W/repo/scripts" "$W/bots" "$W/stubs"
-cp "$ROOT/scripts/converge.sh" "$W/repo/scripts/"
+cp -R "$ROOT/scripts/converge.sh" "$ROOT/scripts/throttle" "$W/repo/scripts/"
 cp "$ROOT/distro.json" "$W/repo/"
 jq -n --arg za "$WANT" --arg fir "$FIRV" --arg ext "$REV" \
   '{zulip_acp: $za, fir: $fir, exts: {"github.com/kfet/fir-exts": $ext}}' >"$W/repo/dist.lock"
@@ -172,12 +172,39 @@ has "running $WANT ✓" "start verified against the running image"
 plan_at=${out%%== apply*}
 case "$plan_at" in *"PLAN write unit"*) ok "the whole plan prints before the first write" ;; *) bad "plan not before apply"; echo "$out" ;; esac
 
+echo "== build throttle: slice, drop-in and make wrapper installed byte-exact"
+HB="$W/hosts/host-b"
+cmp -s "$HB/.config/systemd/user/agents.slice" "$ROOT/scripts/throttle/agents.slice" && ok "agents.slice installed" || bad "agents.slice"
+cmp -s "$HB/.config/systemd/user/zulip-acp.service.d/priority.conf" "$ROOT/scripts/throttle/priority.conf" && ok "priority drop-in installed" || bad "drop-in"
+cmp -s "$HB/.local/bin/make" "$ROOT/scripts/throttle/make.linux" && [ -x "$HB/.local/bin/make" ] && ok "make wrapper installed, executable" || bad "make wrapper"
+
 echo "== idempotent rerun: writes nothing, reloads nothing"
 run bot-b --apply
 [ "$rc" = 0 ] && ok "rerun exits 0" || bad "rerun rc=$rc"
 has "converged: nothing to do" "rerun says nothing to do"
 seq_is "rerun makes no call" ""
 [ -z "$(find "$W/hosts/host-b" -name '*.bak-*')" ] && ok "no backups written" || bad "spurious backups"
+
+echo "== drifted slice: rewrite + daemon-reload only, no recycle"
+echo "[Slice]" >"$HB/.config/systemd/user/agents.slice"
+run bot-b --apply
+seq_is "slice drift call sequence" "host-b systemctl daemon-reload"
+cmp -s "$HB/.config/systemd/user/agents.slice" "$ROOT/scripts/throttle/agents.slice" && ok "slice restored" || bad "slice not restored"
+
+echo "== Darwin host: the macOS make wrapper, no slice"
+printf '#!/bin/sh\necho Darwin\n' >"$HB/.local/bin/uname"; chmod +x "$HB/.local/bin/uname"
+run bot-b
+has "PLAN write ~/.local/bin/make" "plans the macOS wrapper"
+nothas "PLAN write ~/.config/systemd/user/agents.slice" "no slice on macOS"
+run bot-b --apply
+cmp -s "$HB/.local/bin/make" "$ROOT/scripts/throttle/make.darwin" && [ -x "$HB/.local/bin/make" ] && ok "macOS wrapper installed" || bad "macOS wrapper"
+printf '#!/bin/sh\necho Plan9\n' >"$HB/.local/bin/uname"
+run bot-b
+[ "$rc" != 0 ] && ok "unsupported OS fails" || bad "unsupported OS accepted"
+has "unsupported OS 'Plan9'" "names the OS"
+rm "$HB/.local/bin/uname"
+run bot-b --apply
+cmp -s "$HB/.local/bin/make" "$ROOT/scripts/throttle/make.linux" && ok "Linux wrapper restored" || bad "Linux wrapper not restored"
 
 echo "== version bump: update, then ONE reload, verified"
 echo 0.61.5 >"$W/hosts/host-b/st/za"; running host-b zulip-acp 0.61.5

@@ -690,7 +690,7 @@ check_unit() {
 # written. Phase 2 (--apply) performs exactly that plan.
 # ---------------------------------------------------------------------------
 declare -A B_WANT B_SPEC B_HOST B_UNIT B_CFG B_ACT B_SELF B_FILES
-declare -A K_ZA K_RUN K_NEW K_Y K_NR H_FIR H_EXT H_DR
+declare -A K_ZA K_RUN K_NEW K_Y K_NR H_FIR H_EXT H_DR H_TH
 HOSTS=() BOTS=() KEYS=()
 CHANGES=0
 
@@ -777,6 +777,43 @@ plan_fir() {
   done
 }
 
+# ---------------------------------------------------------------------------
+# Build throttle, once per host: parallel worktree agents ran `make all` at
+# full width and starved the relay (load 34 on 4 cores; chat stalled). Three
+# files fix it. agents.slice gives agent work a low CPU/IO weight and a
+# memory ceiling (Linux only; the fir wt skill starts agents in it). The
+# per-unit priority.conf drop-in (plan_bot) gives the relay a high weight.
+# ~/.local/bin/make queues top-level builds into $MAKE_SLOTS (2) slots at
+# nice 19. A weight change needs only a daemon-reload, never a recycle.
+# The sources are scripts/throttle/; a host that has them already is left
+# byte-for-byte unchanged.
+# ---------------------------------------------------------------------------
+THROTTLE_DIR="$REPO_ROOT/scripts/throttle"
+
+# plan_file <label> <spec-path> <source> — queue a host file if it differs.
+plan_file() {
+  if diff_artifact "$1" "$2" "$3" >/dev/null; then note "$1 ✓"; return 1; fi
+  H_TH[$HOST]+="$2|$3"$'\n'; CHANGES=$((CHANGES + 1)); note "PLAN write $2"
+}
+
+plan_throttle() { # <host>
+  local h=$1 os
+  [ -z "${H_TH[$h]+x}" ] || return 0
+  H_TH[$h]=""
+  os=$(rsh "uname -s")
+  case "$os" in
+    Linux)
+      # shellcheck disable=SC2088
+      plan_file "agents.slice" "~/.config/systemd/user/agents.slice" "$THROTTLE_DIR/agents.slice" && H_DR[$h]=1
+      # shellcheck disable=SC2088
+      plan_file "make wrapper" "~/.local/bin/make" "$THROTTLE_DIR/make.linux" || true ;;
+    Darwin)
+      # shellcheck disable=SC2088
+      plan_file "make wrapper" "~/.local/bin/make" "$THROTTLE_DIR/make.darwin" || true ;;
+    *) die "$h: unsupported OS '${os:-unreadable}' for the build throttle" ;;
+  esac
+}
+
 # host_changed <host> <binary> — did a host-wide component move?
 host_changed() {
   local k
@@ -818,6 +855,9 @@ plan_bot() { # <bot>
       us=1; note "PLAN write unit $unit"
     fi
   fi
+
+  # shellcheck disable=SC2088
+  plan_file "priority drop-in" "~/.config/systemd/user/$unit.d/priority.conf" "$THROTTLE_DIR/priority.conf" && H_DR[$h]=1
 
   host_changed "$h" "$binary" && fc=1
   B_FILES[$bot]="$fc$uc"
@@ -884,6 +924,14 @@ apply_host() { # <host>
     # shellcheck disable=SC2088
     case "${B_FILES[$bot]}" in ?1) rwrite "~/.config/systemd/user/${B_UNIT[$bot]}" "$TMPD/$bot.unit"; note "unit ${B_UNIT[$bot]} written" ;; esac
   done
+  local line p src
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    p=${line%%|*}; src=${line#*|}
+    rwrite "$p" "$src"
+    [ -x "$src" ] && rsh "chmod 755 \"$(p_home "$p")\""
+    note "$p written"
+  done <<<"${H_TH[$h]:-}"
   if [ -n "${H_DR[$h]:-}" ]; then rsh "systemctl --user daemon-reload" || die "$h: daemon-reload failed"; fi
   for bot in "${BOTS[@]}"; do
     [ "${B_HOST[$bot]}" = "$h" ] || continue
@@ -937,6 +985,7 @@ converge() { # <bot>...
     echo "== plan $h"
     pick_transport "$h"
     rsh true || die "cannot reach $h"
+    plan_throttle "$h"
     for bot in "${BOTS[@]}"; do
       [ "${B_HOST[$bot]}" = "$h" ] || continue
       SPEC=${B_SPEC[$bot]}

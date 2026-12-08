@@ -1,0 +1,55 @@
+#!/bin/bash
+# make wrapper (macOS): keeps parallel agent builds from starving the box.
+# Same policy as make.linux, with what macOS has:
+# - the real make is the NEXT make on PATH after this file
+# - cores from sysctl hw.ncpu; load (log line only) from sysctl vm.loadavg
+# - flock(1) if installed, else perl's flock on the same fd
+# - taskpolicy -b (background CPU + I/O) if present, else nice 19;
+#   no ionice on macOS
+# - a flock dies with its holder, so a killed build never leaks a slot
+# Opt out: MAKE_WRAP=0 make ...
+self=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
+REAL=
+IFS=: read -ra dirs <<<"$PATH"
+for d in "${dirs[@]}"; do
+  c="$d/make"
+  [ -x "$c" ] || continue
+  [ "$(cd "$d" 2>/dev/null && pwd -P)/make" = "$self" ] && continue
+  REAL=$c; break
+done
+[ -n "$REAL" ] || { echo "make-wrap: no other make on PATH" >&2; exit 127; }
+[ "$MAKE_WRAP" = 0 ] && exec "$REAL" "$@"
+# Nested $(MAKE) (top level sets MAKE=this wrapper): no slot, -j capped.
+[ -n "$MAKELEVEL" ] && exec "$REAL" "$@" ${MAKE_WRAP_J:+-j$MAKE_WRAP_J}
+
+ncpu=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 1)
+slots=${MAKE_SLOTS:-2}
+lockdir=${TMPDIR:-/tmp}/make-slots
+mkdir -p "$lockdir"
+
+trylock() { # fd 9; the lock lives on the open file, so it outlives perl
+  if command -v flock >/dev/null 2>&1; then flock -n 9
+  else perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or exit 1; exit(flock($f, LOCK_EX|LOCK_NB) ? 0 : 1)'
+  fi
+}
+
+# Wait for a free slot.
+while :; do
+  for i in $(seq 1 "$slots"); do
+    exec 9>"$lockdir/$i"
+    trylock && break 2
+  done
+  [ -z "$warned" ] && echo "make-wrap: $slots builds already run, waiting for a slot..." >&2 && warned=1
+  sleep 3
+done
+
+load=$(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1}')
+load=${load:-0}
+j=$(awk -v n="$ncpu" -v s="$slots" 'BEGIN{m=int(n/s); if(m<1)m=1; print m}')  # fixed share, not load-based
+export GOFLAGS="${GOFLAGS:+$GOFLAGS }-p=$j"
+export GOMAXPROCS=${GOMAXPROCS:-$j} MAKE_WRAP_J=$j
+if command -v taskpolicy >/dev/null 2>&1; then prio=(taskpolicy -b); else prio=(nice -n 19); fi
+echo "make-wrap: slot $i/$slots, load $load, -j$j, ${prio[*]}" >&2
+
+# The last -j on the command line wins in GNU make, so ours goes last.
+exec "${prio[@]}" "$REAL" "$@" -j"$j" MAKE="$self"

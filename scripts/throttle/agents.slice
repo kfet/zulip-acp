@@ -1,0 +1,7 @@
+[Unit]
+Description=Low-priority slice for fir worktree agents and their builds
+[Slice]
+CPUWeight=20
+IOWeight=20
+MemoryHigh=60%
+MemorySwapMax=2G
