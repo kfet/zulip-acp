@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.90.0] - 2026-12-07
+
 ### Changed
-- Sealed channels use zulip-seal v0.3 (post-quantum hybrid P-256 + ML-KEM-768). The relay has its own device (`seal.device`: `tpm`, `se` or insecure `file`) and loads stream descriptors; it posts its key bundle in the hidden keys topic before its first message, and reads that topic when a sender key is unknown. BREAKING: `sealed_channels[].key_age`, `key_credential`, `key_file` and `insecure_key_file` are gone, and `zb1.` messages no longer open. `seal.required` refuses the `file` backend.
+- Sealed channels use zulip-seal v0.3 (post-quantum hybrid P-256 + ML-KEM-768). The relay has its own device (`seal.device`: `tpm`, `se` or insecure `file`) and loads stream descriptors; it posts its key bundle in the hidden keys topic before its first message, and reads that topic when a sender key is unknown. `seal.required` refuses the `file` backend. `zb1.` messages no longer open.
+
+### Removed
+- `sealed_channels[].key_age`, `key_credential`, `key_file` and `insecure_key_file`: `seal.device` replaces them.
 
 ## [0.89.0] - 2026-12-07
 
