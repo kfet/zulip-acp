@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.89.0] - 2026-12-07
+
 ### Added
 
 - Key at rest for sealed channels: `key_age` (the key file age-encrypted to a hardware plugin identity — the Secure Enclave on macOS with age-plugin-se, the TPM on Linux with age-plugin-tpm; the plugin is run only from `plugin_dir`) and `key_credential` (a systemd credential encrypted with the TPM). No cgo.
