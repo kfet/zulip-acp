@@ -207,14 +207,15 @@ func TestReadyToApply(t *testing.T) {
 
 func TestRunCheckConfigSealRequired(t *testing.T) {
 	dir := t.TempDir()
-	key := writeKey(t, dir, 0o600)
-	base := `"site":"https://z.example.com","bot_email":"b@example.com","bot_api_key":"k","seal":{"required":true}`
-	good := `{` + base + `,"channels":["work"],"sealed_channels":[{"channel":"work","key_credential":"stream"}]}`
+	dev := writeDevice(t, dir)
+	hw := fmt.Sprintf(`"device":{"backend":"tpm","key_file":%q,"descriptors":[%q]}`, dev.KeyFile, dev.Descriptors[0])
+	base := `"site":"https://z.example.com","bot_email":"b@example.com","bot_api_key":"k","seal":{"required":true,` + hw + `}`
+	good := `{` + base + `,"channels":["work"],"sealed_channels":[{"channel":"work"}]}`
 	var out, errb bytes.Buffer
 	if code := runCheckConfig([]string{"-config", cfgFile(t, good)}, noEnv, &out, &errb); code != 0 {
 		t.Fatalf("good: %d %s", code, errb.String())
 	}
-	bad := `{` + base + `,"dms":true,"channels":["work","home"],"sealed_channels":[{"channel":"work","key_credential":"stream",` +
+	bad := `{` + base + `,"dms":true,"channels":["work","home"],"sealed_channels":[{"channel":"work",` +
 		`"declassify":{"channel":"notes","topic":"t","owner_ids":[1]}}]}`
 	out.Reset()
 	errb.Reset()
@@ -226,10 +227,17 @@ func TestRunCheckConfigSealRequired(t *testing.T) {
 			t.Errorf("missing %q: %s", want, errb.String())
 		}
 	}
-	// A plain key file is refused in strict mode, even when permitted.
-	missing := `{` + base + `,"channels":["work"],"sealed_channels":[{"channel":"work","key_file":"` + key + `","insecure_key_file":true}]}`
+	// The file backend is refused in strict mode, even when permitted.
+	file := fmt.Sprintf(`"device":{"backend":"file","insecure":true,"key_file":%q,"descriptors":[%q]}`, dev.KeyFile, dev.Descriptors[0])
+	plain := `{"site":"https://z.example.com","bot_email":"b@example.com","bot_api_key":"k","seal":{"required":true,` + file + `},"channels":["work"],"sealed_channels":[{"channel":"work"}]}`
 	errb.Reset()
-	if code := runCheckConfig([]string{"-config", cfgFile(t, missing)}, noEnv, &out, &errb); code != 1 || !strings.Contains(errb.String(), "plaintext") || strings.Contains(errb.String(), "AQ") {
-		t.Fatalf("missing key: %d %s", code, errb.String())
+	if code := runCheckConfig([]string{"-config", cfgFile(t, plain)}, noEnv, &out, &errb); code != 1 || !strings.Contains(errb.String(), "plain file") {
+		t.Fatalf("file backend: %d %s", code, errb.String())
+	}
+	// A key file that is too open is reported by check-config.
+	os.Chmod(dev.KeyFile, 0o644)
+	errb.Reset()
+	if code := runCheckConfig([]string{"-config", cfgFile(t, good)}, noEnv, &out, &errb); code != 1 || !strings.Contains(errb.String(), "seal.device") {
+		t.Fatalf("open key file: %d %s", code, errb.String())
 	}
 }

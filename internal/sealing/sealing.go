@@ -2,10 +2,15 @@
 // routes only ciphertext for it.
 //
 // The wire format is the one of zlite-relay (library
-// github.com/kfet/zulip-seal): content is a "zb1." envelope, the topic
+// github.com/kfet/zulip-seal): content is a "zb2." envelope, the topic
 // is a "t." token, and a zlite-edge in front of the server opens both
 // for the user's clients. The relay is one more writer on the channel,
 // the same as a zlite-bridge.
+//
+// Every writer has its own sender key. Before its first message in a
+// channel the relay posts the key bundle (the sender key, wrapped to
+// every recipient device) in the keys topic of the channel. Messages in
+// a keys topic are bundles: Client reads them and hides them.
 //
 // Client wraps the Zulip client at the one place where topic and
 // content are both known. Every other package sees plaintext and does
@@ -87,7 +92,9 @@ type Inner interface {
 // Channel is one sealed channel.
 type Channel struct {
 	StreamID int64
-	Ring     *envelope.Keyring
+	// Ring is the relay's keyring. It must hold a descriptor of
+	// StreamID. One ring can serve every channel.
+	Ring *envelope.Ring
 	// Topics maps tokens to names. CachePath is where it is saved
 	// (sealed); empty keeps it in memory only.
 	Topics    *topiccache.Cache
@@ -123,6 +130,13 @@ type meta struct {
 	sender   int64
 }
 
+// keysPage and keysPages bound one read of a keys topic: a topic of
+// more bundles than that is not read to its start. Tests change them.
+var (
+	keysPage  = 1000
+	keysPages = 10
+)
+
 // metaCap bounds the message memory. Streaming edits hit the newest
 // messages; an older one costs one GetMessage.
 const metaCap = 1024
@@ -139,6 +153,13 @@ type Client struct {
 	mu    sync.Mutex
 	msgs  map[int64]meta
 	order []int64
+	// keysRead is the newest keys-topic message id read, per channel
+	// and epoch. A later read asks only for newer messages.
+	keysRead map[[2]int64]int64
+
+	// post serialises the post of a key bundle, so that two turns do not
+	// post the same bundle twice.
+	post sync.Mutex
 }
 
 // New returns a Client. It fails when a channel has no keyring or
@@ -147,7 +168,7 @@ func New(cfg Config) (*Client, error) {
 	if cfg.Inner == nil {
 		return nil, errors.New("sealing: no client")
 	}
-	c := &Client{Inner: cfg.Inner, self: cfg.Self, strict: cfg.Strict, chans: map[int64]*Channel{}, logf: cfg.Logf, msgs: map[int64]meta{}}
+	c := &Client{Inner: cfg.Inner, self: cfg.Self, strict: cfg.Strict, chans: map[int64]*Channel{}, logf: cfg.Logf, msgs: map[int64]meta{}, keysRead: map[[2]int64]int64{}}
 	if c.logf == nil {
 		c.logf = func(string, ...any) {}
 	}
@@ -155,6 +176,9 @@ func New(cfg Config) (*Client, error) {
 		ch := cfg.Channels[i]
 		if ch.Ring == nil {
 			return nil, fmt.Errorf("sealing: channel %d: no key", ch.StreamID)
+		}
+		if _, ok := ch.Ring.Current(ch.StreamID); !ok {
+			return nil, fmt.Errorf("sealing: channel %d: no stream descriptor", ch.StreamID)
 		}
 		if _, dup := c.chans[ch.StreamID]; dup {
 			return nil, fmt.Errorf("sealing: channel %d appears twice", ch.StreamID)
@@ -226,8 +250,29 @@ func (c *Client) lookup(ctx context.Context, id int64) (m meta, sealed bool, err
 	return m, m.sealed, nil
 }
 
-// seal seals a message of the bot for (streamID, topic).
-func (c *Client) seal(ch *Channel, topic, content string) (token, body string, err error) {
+// bundle posts the relay's pending key bundle of the channel, once per
+// sender key. A message sealed before its bundle is posted cannot be
+// opened by anybody else.
+func (c *Client) bundle(ctx context.Context, ch *Channel) error {
+	c.post.Lock()
+	defer c.post.Unlock()
+	token, content, ok, err := ch.Ring.Pending(ch.StreamID)
+	if err != nil || !ok {
+		return err
+	}
+	if _, err := c.Inner.SendMessage(ctx, ch.StreamID, token, content); err != nil {
+		return fmt.Errorf("sealing: post key bundle: %w", err)
+	}
+	ch.Ring.Confirm(ch.StreamID)
+	return nil
+}
+
+// seal seals a message of the bot for (streamID, topic). It posts the
+// key bundle first when needed.
+func (c *Client) seal(ctx context.Context, ch *Channel, topic, content string) (token, body string, err error) {
+	if err := c.bundle(ctx, ch); err != nil {
+		return "", "", err
+	}
 	token, body, err = ch.Ring.Seal(envelope.Context{StreamID: ch.StreamID, SenderID: c.self}, envelope.Payload{Topic: topic, Content: content})
 	if err != nil {
 		return "", "", fmt.Errorf("sealing: %w", err)
@@ -249,20 +294,101 @@ func (c *Client) learn(ch *Channel, token, name string) {
 
 // token is the current-epoch token of name.
 func (c *Client) token(ch *Channel, name string) string {
-	t, _ := ch.Ring.Token(ch.Ring.Current(), ch.StreamID, name)
+	e, _ := ch.Ring.Current(ch.StreamID)
+	t, _ := ch.Ring.Token(ch.StreamID, e, name)
 	c.learn(ch, t, name)
 	return t
 }
 
+// readBundles reads the keys topic of (channel, epoch) and adds every
+// bundle in it. The first read goes back from the newest message; a
+// later one reads only the messages after the last one read, so a page
+// of messages that do not open costs one request each, not a full read.
+func (c *Client) readBundles(ctx context.Context, ch *Channel, e uint32) {
+	// Open returns NeedBundleError only for a loaded epoch, so the
+	// token is always there.
+	token, _ := ch.Ring.KeysToken(ch.StreamID, e)
+	narrow := []zulipproto.NarrowTerm{{Operator: "channel", Operand: ch.StreamID}, {Operator: "topic", Operand: token}}
+	at := [2]int64{ch.StreamID, int64(e)}
+	c.mu.Lock()
+	last, read := c.keysRead[at]
+	c.mu.Unlock()
+	newest := last
+	add := func(msgs []zulipproto.Message) {
+		for _, m := range msgs {
+			c.addBundle(ch, m)
+			newest = max(newest, m.ID)
+		}
+	}
+	// A failed read records nothing: the next read starts over from the
+	// same place, so no bundle is skipped. The page limit is a bound, not
+	// a failure.
+	if c.readKeyPages(ctx, ch, narrow, read, last, add) {
+		c.mu.Lock()
+		c.keysRead[at] = max(c.keysRead[at], newest)
+		c.mu.Unlock()
+	}
+}
+
+// readKeyPages reads up to keysPages pages of a keys topic, backward
+// from last or (read) forward after last, and gives each page to add.
+// It reports false when a read failed.
+func (c *Client) readKeyPages(ctx context.Context, ch *Channel, narrow []zulipproto.NarrowTerm, read bool, last int64, add func([]zulipproto.Message)) bool {
+	for range keysPages {
+		var msgs []zulipproto.Message
+		var done bool
+		var err error
+		if read {
+			msgs, done, err = c.Inner.MessagesAfter(ctx, narrow, last, keysPage)
+		} else {
+			msgs, err = c.Inner.Messages(ctx, narrow, keysPage, last)
+			done = len(msgs) < keysPage
+		}
+		if err != nil {
+			c.logf("sealing: read keys topic of channel %d: %v", ch.StreamID, err)
+			return false
+		}
+		add(msgs)
+		if done {
+			return true
+		}
+		if read {
+			last = msgs[len(msgs)-1].ID
+		} else {
+			last = msgs[0].ID
+		}
+	}
+	return true
+}
+
+// addBundle adds the key bundle in m. A bad bundle is logged and left.
+func (c *Client) addBundle(ch *Channel, m zulipproto.Message) {
+	if err := ch.Ring.AddBundle(ch.StreamID, m.Content); err != nil {
+		c.logf("sealing: key bundle %d in channel %d: %v", m.ID, ch.StreamID, err)
+	}
+}
+
 // open opens m in place. It reports false when m is in a sealed channel
-// and does not open.
-func (c *Client) open(m *zulipproto.Message) bool {
+// and does not open, and for a key bundle, which it adds and hides.
+// When the sender key is not known, it reads the keys topic and tries
+// once more.
+func (c *Client) open(ctx context.Context, m *zulipproto.Message) bool {
 	ch, ok := c.chans[m.StreamID]
 	if m.Type != zulipproto.MessageTypeStream || !ok {
 		c.remember(m.ID, meta{streamID: m.StreamID, sender: m.SenderID})
 		return true
 	}
-	p, err := ch.Ring.Open(envelope.Context{StreamID: m.StreamID, SenderID: m.SenderID}, m.Topic, m.Content)
+	if ch.Ring.IsKeysToken(m.StreamID, m.Topic) {
+		c.addBundle(ch, *m)
+		return false
+	}
+	ec := envelope.Context{StreamID: m.StreamID, SenderID: m.SenderID}
+	p, err := ch.Ring.Open(ec, m.Topic, m.Content)
+	var need *envelope.NeedBundleError
+	if errors.As(err, &need) {
+		c.readBundles(ctx, ch, need.Epoch)
+		p, err = ch.Ring.Open(ec, m.Topic, m.Content)
+	}
 	if err != nil {
 		c.logf("sealing: message %d in channel %d does not open (%v); dropped", m.ID, m.StreamID, err)
 		return false
@@ -315,7 +441,7 @@ func (c *Client) SendMessageWidget(ctx context.Context, streamID int64, topic, c
 	// returned.
 	var first int64
 	for _, part := range parts(content) {
-		token, body, err := c.seal(ch, topic, part)
+		token, body, err := c.seal(ctx, ch, topic, part)
 		if err != nil {
 			return 0, err
 		}
@@ -383,7 +509,7 @@ func (c *Client) EditMessage(ctx context.Context, id int64, content string) erro
 	if m.sender != c.self {
 		return fmt.Errorf("%w: edit of another sender's message", ErrRefused)
 	}
-	_, body, err := c.seal(c.chans[m.streamID], m.topic, content)
+	_, body, err := c.seal(ctx, c.chans[m.streamID], m.topic, content)
 	if err != nil {
 		return err
 	}
@@ -413,7 +539,7 @@ func (c *Client) MoveMessage(ctx context.Context, id int64, topic, propagateMode
 	if propagateMode != "change_one" || m.sender != c.self {
 		return fmt.Errorf("%w: topic move", ErrRefused)
 	}
-	token, body, err := c.seal(c.chans[m.streamID], topic, m.content)
+	token, body, err := c.seal(ctx, c.chans[m.streamID], topic, m.content)
 	if err != nil {
 		return err
 	}
@@ -461,8 +587,8 @@ func (c *Client) deleteTopic(ctx context.Context, d TopicDeleter, streamID int64
 		}
 		return d.DeleteTopic(ctx, streamID, topic)
 	}
-	for _, e := range ch.Ring.Epochs() {
-		t, _ := ch.Ring.Token(e, streamID, topic)
+	for _, e := range ch.Ring.Epochs(streamID) {
+		t, _ := ch.Ring.Token(streamID, e, topic)
 		if err := d.DeleteTopic(ctx, streamID, t); err != nil {
 			return err
 		}
@@ -494,7 +620,7 @@ func (c *Client) GetMessage(ctx context.Context, id int64) (zulipproto.Message, 
 	if err != nil {
 		return m, err
 	}
-	if !c.open(&m) {
+	if !c.open(ctx, &m) {
 		return zulipproto.Message{}, ErrUnsealed
 	}
 	return m, nil
@@ -523,10 +649,10 @@ func (c *Client) narrow(terms []zulipproto.NarrowTerm) []zulipproto.NarrowTerm {
 }
 
 // keep opens msgs in place and leaves out those that do not open.
-func (c *Client) keep(msgs []zulipproto.Message) []zulipproto.Message {
+func (c *Client) keep(ctx context.Context, msgs []zulipproto.Message) []zulipproto.Message {
 	out := msgs[:0]
 	for _, m := range msgs {
-		if c.open(&m) {
+		if c.open(ctx, &m) {
 			out = append(out, m)
 		}
 	}
@@ -548,7 +674,7 @@ func (c *Client) Messages(ctx context.Context, narrow []zulipproto.NarrowTerm, l
 			return raw, nil
 		}
 		oldest := raw[0].ID
-		if kept := c.keep(raw); len(kept) > 0 {
+		if kept := c.keep(ctx, raw); len(kept) > 0 {
 			return kept, nil
 		}
 		beforeID = oldest
@@ -567,7 +693,7 @@ func (c *Client) MessagesAfter(ctx context.Context, narrow []zulipproto.NarrowTe
 			return raw, newest, nil
 		}
 		last := raw[len(raw)-1].ID
-		if kept := c.keep(raw); len(kept) > 0 || newest {
+		if kept := c.keep(ctx, raw); len(kept) > 0 || newest {
 			return kept, newest, nil
 		}
 		afterID = last
@@ -581,7 +707,7 @@ func (c *Client) OldestMessage(ctx context.Context, narrow []zulipproto.NarrowTe
 	if err != nil || !ok {
 		return m, ok, err
 	}
-	if !c.open(&m) {
+	if !c.open(ctx, &m) {
 		return zulipproto.Message{}, false, ErrUnsealed
 	}
 	return m, true, nil
@@ -664,7 +790,7 @@ func (c *Client) OpenEvent(ctx context.Context, ev zulipproto.Event) (zulipproto
 			return ev, true
 		}
 		m := *ev.Message
-		if !c.open(&m) {
+		if !c.open(ctx, &m) {
 			return ev, false
 		}
 		ev.Message = &m

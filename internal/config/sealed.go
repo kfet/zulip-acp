@@ -8,8 +8,7 @@ import (
 	"strings"
 
 	"github.com/kfet/zulip-acp/internal/zulipproto"
-	"github.com/kfet/zulip-seal/keyfile"
-	"github.com/kfet/zulip-seal/keysource"
+	"github.com/kfet/zulip-seal/devconf"
 )
 
 // DefaultDeclassifyEmoji is the reaction that declassifies a message
@@ -24,23 +23,6 @@ type SealedChannel struct {
 	// channel that does not resolve stops the relay at start, because
 	// the relay could otherwise serve it in plaintext.
 	Channel string `json:"channel"`
-	// KeyAge is the key file ("<epoch> <base64url key>" lines, made by
-	// `zlite-bridge keygen` and enrolled to the edge) encrypted with age
-	// to a hardware-backed plugin identity: age-plugin-se (Secure
-	// Enclave) on macOS, age-plugin-tpm on Linux. Set exactly one of
-	// key_age, key_credential and key_file.
-	KeyAge *KeyAge `json:"key_age,omitempty"`
-	// KeyCredential is the name of a systemd credential that holds the
-	// key file (LoadCredentialEncrypted= of a file made with
-	// `systemd-creds encrypt --with-key=tpm2`).
-	KeyCredential string `json:"key_credential,omitempty"`
-	// KeyFile is the key file in PLAINTEXT (mode 0600). Insecure: it
-	// needs insecure_key_file, and seal.required refuses it.
-	KeyFile string `json:"key_file,omitempty"`
-	// InsecureKeyFile permits a key kept in plaintext at rest: key_file,
-	// or a key_age whose identity is a native age key and not a
-	// hardware plugin.
-	InsecureKeyFile bool `json:"insecure_key_file,omitempty"`
 	// TopicCache is where the token → topic name map is saved, sealed.
 	// Default: <state_dir>/sealed/<channel id>.topics.
 	TopicCache string `json:"topic_cache,omitempty"`
@@ -62,25 +44,31 @@ type Declassify struct {
 	OwnerIDs []int64 `json:"owner_ids"`
 }
 
-// KeyAge is an age-encrypted key file.
-type KeyAge struct {
-	// File is the encrypted key file.
-	File string `json:"file"`
-	// Identity is the age identity file (mode 0600), e.g. made by
-	// `age-plugin-se keygen --access-control=none`.
-	Identity string `json:"identity"`
-	// PluginDir is the absolute directory of the plugin binary
-	// (age-plugin-<name>). The relay looks for the plugin there only.
-	PluginDir string `json:"plugin_dir,omitempty"`
+// SealDevice is the relay's device key pair and the stream descriptors
+// it reads (package devconf of zulip-seal). One device serves every
+// sealed channel.
+type SealDevice struct {
+	// Backend is "tpm" (Linux TPM 2.0), "se" (macOS Secure Enclave) or
+	// "file" (insecure: the private keys in a plain file; it needs
+	// insecure, and seal.required refuses it).
+	Backend string `json:"backend"`
+	// KeyFile is the device key file (mode 0600). For "tpm" and "se" it
+	// holds blobs that open on this machine only.
+	KeyFile string `json:"key_file"`
+	// TPM is the TPM device. Default /dev/tpmrm0.
+	TPM string `json:"tpm,omitempty"`
+	// Helper is the absolute path of the zulip-seal-se helper ("se").
+	Helper string `json:"helper,omitempty"`
+	// Insecure permits the "file" backend.
+	Insecure bool `json:"insecure,omitempty"`
+	// Descriptors are the stream descriptor files, every epoch of every
+	// sealed channel. Every sealed channel needs one.
+	Descriptors []string `json:"descriptors"`
 }
 
-// KeySource is where the key of s rests.
-func (s SealedChannel) KeySource() keysource.Source {
-	src := keysource.Source{File: s.KeyFile, Credential: s.KeyCredential}
-	if a := s.KeyAge; a != nil {
-		src.Age = &keysource.Age{File: a.File, Identity: a.Identity, PluginDir: a.PluginDir}
-	}
-	return src
+// Devconf is d in the shape of zulip-seal's devconf.
+func (d SealDevice) Devconf() devconf.Config {
+	return devconf.Config{Backend: d.Backend, KeyFile: d.KeyFile, TPM: d.TPM, Helper: d.Helper, Insecure: d.Insecure, Descriptors: d.Descriptors}
 }
 
 // GetEmoji returns the declassify emoji.
@@ -94,7 +82,6 @@ func (d *Declassify) GetEmoji() string {
 // ResolvedSealed is a sealed channel with ids.
 type ResolvedSealed struct {
 	StreamID   int64
-	Key        keysource.Source
 	TopicCache string
 	// DonePath keeps the ids already declassified (sealed).
 	DonePath   string
@@ -110,16 +97,18 @@ type ResolvedDeclassify struct {
 }
 
 func (c *Config) validateSealed() error {
+	if len(c.SealedChannels) > 0 {
+		if c.Seal == nil || c.Seal.Device == nil {
+			return errors.New("sealed_channels needs seal.device")
+		}
+		if err := c.Seal.Device.Devconf().Validate(c.SealRequired()); err != nil {
+			return fmt.Errorf("seal.device: %v", err)
+		}
+	}
 	for i, s := range c.SealedChannels {
 		field := "sealed_channels[" + strconv.Itoa(i) + "]"
 		if strings.TrimSpace(s.Channel) == "" {
 			return fmt.Errorf("%s needs a channel", field)
-		}
-		if err := s.KeySource().Validate(); err != nil {
-			return fmt.Errorf("%s: %v (key_age, key_credential or key_file)", field, err)
-		}
-		if s.KeyFile != "" && !s.InsecureKeyFile {
-			return fmt.Errorf("%s.key_file keeps the key in plaintext: use key_age or key_credential, or set insecure_key_file", field)
 		}
 		d := s.Declassify
 		if d == nil {
@@ -165,7 +154,6 @@ func (c *Config) ResolveSealed(available []zulipproto.Stream) ([]ResolvedSealed,
 		dir := filepath.Join(c.StateDir, "sealed")
 		r := ResolvedSealed{
 			StreamID:   id,
-			Key:        s.KeySource(),
 			TopicCache: s.TopicCache,
 			DonePath:   filepath.Join(dir, strconv.FormatInt(id, 10)+".declassified"),
 		}
@@ -201,6 +189,10 @@ type SealPolicy struct {
 	// sealed_channels in strict mode, the only plaintext path. Off by
 	// default: with it off, a declassify block stops the relay.
 	AllowDeclassify bool `json:"allow_declassify,omitempty"`
+	// Device is the relay's device key pair and stream descriptors.
+	// Required when sealed_channels is set. With required, the backend
+	// must be "tpm" or "se".
+	Device *SealDevice `json:"device,omitempty"`
 }
 
 // SealRequired reports whether strict mode is on.
@@ -275,46 +267,16 @@ func (c *Config) validateSealRequired() error {
 	return errors.Join(errs...)
 }
 
-// checkSealKeys checks where every sealed key rests, without
-// unwrapping it: files exist with safe modes, an age identity parses and
-// its plugin is in place, a plain key file parses. A key in plaintext at
-// rest is an error unless insecure_key_file is set, and always in strict
-// mode. It reports every bad key, by field and path; never a key.
-func (c *Config) checkSealKeys(getenv func(string) string) error {
-	var errs []error
-	for i, s := range c.SealedChannels {
-		field := fmt.Sprintf("sealed_channels[%d]", i)
-		err := s.KeySource().Check(getenv)
-		insecure := errors.Is(err, keysource.ErrInsecure)
-		switch {
-		case insecure && c.SealRequired():
-			err = fmt.Errorf("seal.required refuses a key in plaintext at rest: %v", err)
-		case insecure && !s.InsecureKeyFile:
-			err = fmt.Errorf("%v: set insecure_key_file to permit it", err)
-		case insecure:
-			err = nil
-		}
-		if err == nil && s.KeyFile != "" {
-			err = parseKeyFile(s.KeyFile)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s key: %v", field, err))
-		}
+// checkSealKeys checks the device without using it: the key file exists
+// with mode 0600, the helper is safe, the descriptors exist. It never
+// reads a key into the log.
+func (c *Config) checkSealKeys() error {
+	if c.Seal == nil || c.Seal.Device == nil {
+		return nil
 	}
-	return errors.Join(errs...)
-}
-
-// parseKeyFile parses a plain key file and frees the keys at once.
-func parseKeyFile(path string) error {
-	data, err := keyfile.ReadPrivate(path)
-	if err != nil {
-		return err
+	if err := c.Seal.Device.Devconf().Check(c.SealRequired()); err != nil {
+		return fmt.Errorf("seal.device: %v", err)
 	}
-	_, release, err := keyfile.Parse(data, keyfile.HeapAlloc)
-	if err != nil {
-		return err
-	}
-	release()
 	return nil
 }
 

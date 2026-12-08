@@ -301,13 +301,13 @@ dir once the systemd service is verified live.
 
 When the relay runs on a work machine and talks to a server that must not
 see work text, seal its channel (`sealed_channels`). Follow
-`docs/sealed-channels.md` in this repo: share the key file of the
-`zlite-edge` (never through the server), add the channel to the edge's
-`streams`, give the channel by id in the relay config, and check the
-start log for `channel <id> is SEALED`. Keep the key in hardware, never
-as a plain file: `key_age` with age-plugin-se (Secure Enclave) on a Mac,
-`key_credential` (systemd-creds, TPM) on Linux — see "Key at rest" in
-that doc — and set `seal.required`. Hosts, channel ids, owner ids and
+`docs/sealed-channels.md` in this repo: make a device for the relay, put
+its public key in the stream descriptor with the edge's (pass the
+descriptor out of band, never through the server), give the channel by id in the relay config, and check the
+start log for `channel <id> is SEALED`. Keep the device key in hardware, never
+as a plain file: `seal.device.backend` `se` (Secure Enclave) on a Mac,
+`tpm` on Linux — see "Device backends" in that doc — and set
+`seal.required`. Hosts, channel ids, owner ids and
 key paths come from the operator: never write them into this repo.
 
 ## Realm one-time settings (bite once, documented forever)

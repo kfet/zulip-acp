@@ -468,7 +468,7 @@ omitted only when `"dms": true` makes it a DM-only relay).
 | `notify` | `[]` | `{at, on_enter, sources}`: a short message at `"channel/topic"` while a topic is in an `on_enter` state |
 | `lifecycle` | `[]` | `{when: {states, idle}, action: "archive", prefix_source, sources}`: archive an idle topic by itself. See [Routes, views and notify](#routes-views-and-notify) |
 | `sealed_channels` | `[]` | channels the server stores only as ciphertext (zlite-relay format), with an optional owner-reaction `declassify`. See [Sealed channels](#sealed-channels-sealed_channels) |
-| `seal` | off | `required: true` is strict mode: the relay starts only when every channel it serves is sealed, DMs are off and `channels` has no `*`; at run time it refuses every DM, upload and post to an unsealed target. `allow_declassify: true` permits `declassify`. See [Sealed channels](#sealed-channels-sealed_channels) |
+| `seal` | off | `required: true` is strict mode: the relay starts only when every channel it serves is sealed, DMs are off and `channels` has no `*`; at run time it refuses every DM, upload and post to an unsealed target. `allow_declassify: true` permits `declassify`. `device` (`backend` `tpm`/`se`/`file`, `key_file`, `descriptors`, …) is the relay's zulip-seal device, required with `sealed_channels`; `required` refuses `file`. See [Sealed channels](#sealed-channels-sealed_channels) |
 | `dms` | `false` | serve direct messages (1:1 and group). Not gated by `channels` |
 | `allowed_user_ids` | everyone | restrict who the relay answers, in channels and DMs alike |
 | `update_owner_ids` | none | user ids that may run `!update`, approve auto-updates and confirm a delete. With none, those controls are off |
@@ -1185,7 +1185,9 @@ Useful flags: `--print-paths`, `--version`, `--channels`, `--agent-cmd`,
 
 A sealed channel keeps its text off the Zulip server: the relay seals
 every post, edit and topic name in the
-[zlite-relay](https://github.com/kfet/zlite-relay) wire format, opens
+[zlite-relay](https://github.com/kfet/zlite-relay) wire format
+(zulip-seal v0.3: post-quantum hybrid keys, held by a TPM or the Secure
+Enclave), opens
 everything it reads, and drops content that does not open. A `zlite-edge`
 in front of the server shows the text to your clients. Use it for a work
 relay that talks to a server you do not trust with work text. Files and

@@ -60,7 +60,7 @@ func TestDeclassify(t *testing.T) {
 		t.Fatal("second copy")
 	}
 	b, _ := os.ReadFile(path)
-	if !strings.HasPrefix(string(b), "zs1.") {
+	if !strings.HasPrefix(string(b), "zs2.") {
 		t.Fatalf("done set not sealed: %q", b)
 	}
 	// A restart reads the done set back.
@@ -77,7 +77,7 @@ func TestDeclassify(t *testing.T) {
 func TestDeclassifyFailures(t *testing.T) {
 	dir := t.TempDir()
 	// Unreadable done set (a directory) and a corrupt one refuse.
-	for _, body := range []string{"", "zs1.garbage", "notsealed"} {
+	for _, body := range []string{"", "zs2.garbage", "notsealed"} {
 		path := filepath.Join(dir, "done")
 		os.RemoveAll(path)
 		if body == "" {

@@ -13,21 +13,46 @@ import (
 	"github.com/kfet/zulip-acp/internal/handler"
 	"github.com/kfet/zulip-acp/internal/sealing"
 	"github.com/kfet/zulip-acp/internal/zulipproto"
-	"github.com/kfet/zulip-seal/keyfile"
-	"github.com/kfet/zulip-seal/keysource"
+	"github.com/kfet/zulip-seal/device"
+	"github.com/kfet/zulip-seal/envelope"
 )
 
-func writeKey(t *testing.T, dir string, mode os.FileMode) string {
+// writeDevice writes an insecure file device and a descriptor of
+// stream 7 for it, and returns the device block.
+func writeDevice(t *testing.T, dir string) *config.SealDevice {
 	t.Helper()
 	var b bytes.Buffer
-	if err := keyfile.Generate(&b, 1, nil); err != nil {
+	if err := device.GenerateFile(&b, nil); err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(dir, "key")
-	if err := os.WriteFile(p, b.Bytes(), mode); err != nil {
+	key := filepath.Join(dir, "device.json")
+	if err := os.WriteFile(key, b.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return p
+	f, err := device.OpenFile(b.Bytes(), device.HeapAlloc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	desc, err := envelope.NewDescriptor(7, 1, []device.Public{f.Public()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dp := filepath.Join(dir, "desc-7-1.json")
+	if err := os.WriteFile(dp, desc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return &config.SealDevice{Backend: "file", KeyFile: key, Insecure: true, Descriptors: []string{dp}}
+}
+
+// anyBackend lets strict mode open the file backend, so that a test
+// reaches the checks after the device.
+func anyBackend(t *testing.T) {
+	old := ringOpener
+	t.Cleanup(func() { ringOpener = old })
+	ringOpener = func(d config.SealDevice, _ bool, alloc device.Alloc) (*envelope.Ring, func(), error) {
+		return old(d, false, alloc)
+	}
 }
 
 func TestOpenSealed(t *testing.T) {
@@ -35,17 +60,17 @@ func TestOpenSealed(t *testing.T) {
 	logf := func(f string, a ...any) { logs = append(logs, f) }
 	inner := &zulipproto.Client{}
 
-	c, release, err := openSealed(nil, inner, 1, false, logf)
+	c, release, err := openSealed(nil, nil, inner, 1, false, logf)
 	if err != nil || c != nil {
 		t.Fatal(err)
 	}
 	release()
 
 	dir := t.TempDir()
-	key := writeKey(t, dir, 0o600)
-	r := config.ResolvedSealed{StreamID: 7, Key: keysource.Source{File: key}, TopicCache: filepath.Join(dir, "s", "7.topics"), DonePath: filepath.Join(dir, "s", "7.done"),
+	dev := writeDevice(t, dir)
+	r := config.ResolvedSealed{StreamID: 7, TopicCache: filepath.Join(dir, "s", "7.topics"), DonePath: filepath.Join(dir, "s", "7.done"),
 		Declassify: &config.ResolvedDeclassify{StreamID: 8, Topic: "out", Emoji: "outbox_tray", OwnerIDs: []int64{1}}}
-	c, release, err = openSealed([]config.ResolvedSealed{r}, inner, 1, false, logf)
+	c, release, err = openSealed(dev, []config.ResolvedSealed{r}, inner, 1, false, logf)
 	if err != nil || !c.Sealed(7) || c.Sealed(8) {
 		t.Fatal(err)
 	}
@@ -53,30 +78,33 @@ func TestOpenSealed(t *testing.T) {
 	if !strings.Contains(strings.Join(logs, "\n"), "SEALED") {
 		t.Fatal(logs)
 	}
+	if _, _, err := openSealed(nil, []config.ResolvedSealed{r}, inner, 1, false, logf); err == nil {
+		t.Fatal("want error: no device")
+	}
+	// Strict mode refuses the file backend.
+	if _, _, err := openSealed(dev, []config.ResolvedSealed{r}, inner, 1, true, logf); err == nil {
+		t.Fatal("want error: file backend in strict mode")
+	}
 
 	bad := func(mod func(*config.ResolvedSealed)) {
 		t.Helper()
 		x := r
 		mod(&x)
-		if _, _, err := openSealed([]config.ResolvedSealed{x}, inner, 1, false, logf); err == nil {
+		if _, _, err := openSealed(dev, []config.ResolvedSealed{x}, inner, 1, false, logf); err == nil {
 			t.Fatal("want error")
 		}
 	}
-	bad(func(x *config.ResolvedSealed) { x.Key = keysource.Source{File: filepath.Join(dir, "none")} })
-	bad(func(x *config.ResolvedSealed) {
-		x.Key = keysource.Source{File: filepath.Join(dir, "garbage")}
-		os.WriteFile(x.Key.File, []byte("x"), 0o600)
-	})
+	bad(func(x *config.ResolvedSealed) { x.StreamID = 9 }) // no descriptor
 	bad(func(x *config.ResolvedSealed) {
 		os.WriteFile(filepath.Join(dir, "file"), nil, 0o600)
 		x.TopicCache = filepath.Join(dir, "file", "sub", "t")
 	})
 	bad(func(x *config.ResolvedSealed) {
 		x.TopicCache = filepath.Join(dir, "badcache")
-		os.WriteFile(x.TopicCache, []byte("zs1.x"), 0o600)
+		os.WriteFile(x.TopicCache, []byte("zs2.x"), 0o600)
 	})
 	// Two entries for one channel: sealing.New refuses.
-	if _, _, err := openSealed([]config.ResolvedSealed{r, r}, inner, 1, false, logf); err == nil {
+	if _, _, err := openSealed(dev, []config.ResolvedSealed{r, r}, inner, 1, false, logf); err == nil {
 		t.Fatal("duplicate")
 	}
 }
@@ -109,9 +137,11 @@ func TestKeyAllocFallsBack(t *testing.T) {
 }
 
 func TestOpenSealedStrict(t *testing.T) {
+	anyBackend(t)
 	dir := t.TempDir()
-	r := config.ResolvedSealed{StreamID: 7, Key: keysource.Source{File: writeKey(t, dir, 0o600)}, TopicCache: filepath.Join(dir, "t"), DonePath: filepath.Join(dir, "d")}
-	c, release, err := openSealed([]config.ResolvedSealed{r}, &zulipproto.Client{}, 1, true, func(string, ...any) {})
+	dev := writeDevice(t, dir)
+	r := config.ResolvedSealed{StreamID: 7, TopicCache: filepath.Join(dir, "t"), DonePath: filepath.Join(dir, "d")}
+	c, release, err := openSealed(dev, []config.ResolvedSealed{r}, &zulipproto.Client{}, 1, true, func(string, ...any) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,19 +175,21 @@ func TestStrictKeyMemoryAndProtect(t *testing.T) {
 	if _, _, err := keyAlloc(true, nil)(32); err == nil || !strings.Contains(err.Error(), "seal.required") {
 		t.Fatal(err)
 	}
+	anyBackend(t)
 	dir := t.TempDir()
-	r := config.ResolvedSealed{StreamID: 7, Key: keysource.Source{File: writeKey(t, dir, 0o600)}, TopicCache: filepath.Join(dir, "t"), DonePath: filepath.Join(dir, "d")}
+	dev := writeDevice(t, dir)
+	r := config.ResolvedSealed{StreamID: 7, TopicCache: filepath.Join(dir, "t"), DonePath: filepath.Join(dir, "d")}
 	// Strict: no locked memory stops the start.
-	if _, _, err := openSealed([]config.ResolvedSealed{r}, &zulipproto.Client{}, 1, true, func(string, ...any) {}); err == nil {
+	if _, _, err := openSealed(dev, []config.ResolvedSealed{r}, &zulipproto.Client{}, 1, true, func(string, ...any) {}); err == nil {
 		t.Fatal("heap fallback in strict mode")
 	}
 	secretAlloc = func(n int) ([]byte, func(), error) { return make([]byte, n), func() {}, nil }
 	protect = func() error { return errors.New("no rlimit") }
-	if _, _, err := openSealed([]config.ResolvedSealed{r}, &zulipproto.Client{}, 1, true, func(string, ...any) {}); err == nil {
+	if _, _, err := openSealed(dev, []config.ResolvedSealed{r}, &zulipproto.Client{}, 1, true, func(string, ...any) {}); err == nil {
 		t.Fatal("unprotected start in strict mode")
 	}
 	var warned bool
-	c, release, err := openSealed([]config.ResolvedSealed{r}, &zulipproto.Client{}, 1, false, func(string, ...any) { warned = true })
+	c, release, err := openSealed(dev, []config.ResolvedSealed{r}, &zulipproto.Client{}, 1, false, func(string, ...any) { warned = true })
 	if err != nil || c == nil || !warned {
 		t.Fatal(err)
 	}

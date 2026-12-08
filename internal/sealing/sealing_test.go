@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kfet/zulip-acp/internal/zulipproto"
+	"github.com/kfet/zulip-seal/device"
 	"github.com/kfet/zulip-seal/envelope"
 	"github.com/kfet/zulip-seal/topiccache"
 )
@@ -31,11 +32,13 @@ type fake struct {
 	next    int64
 	err     error // returned by every call when set
 	sendErr error // returned by sends only
-	calls   []string
-	typed   string
-	topic   []string
-	moved   []string
-	sent    []zulipproto.Message
+	// failTopic makes Messages fail for a narrow to this topic.
+	failTopic string
+	calls     []string
+	typed     string
+	topic     []string
+	moved     []string
+	sent      []zulipproto.Message
 }
 
 func newFake() *fake { return &fake{msgs: map[int64]zulipproto.Message{}, next: 100} }
@@ -131,6 +134,9 @@ func (f *fake) Messages(_ context.Context, narrow []zulipproto.NarrowTerm, limit
 	if f.err != nil {
 		return nil, f.err
 	}
+	if f.fails(narrow) {
+		return nil, errBoom
+	}
 	var out []zulipproto.Message
 	for _, m := range f.list() {
 		if matches(m, narrow) && (beforeID == 0 || m.ID < beforeID) {
@@ -155,9 +161,22 @@ func matches(m zulipproto.Message, narrow []zulipproto.NarrowTerm) bool {
 	return true
 }
 
+// fails reports whether a read of narrow must fail (failTopic).
+func (f *fake) fails(narrow []zulipproto.NarrowTerm) bool {
+	for _, t := range narrow {
+		if t.Operator == "topic" && f.failTopic != "" && t.Operand == f.failTopic {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *fake) MessagesAfter(_ context.Context, narrow []zulipproto.NarrowTerm, after int64, n int) ([]zulipproto.Message, bool, error) {
 	if f.err != nil {
 		return nil, false, f.err
+	}
+	if f.fails(narrow) {
+		return nil, false, errBoom
 	}
 	var out []zulipproto.Message
 	for _, m := range f.list() {
@@ -186,13 +205,115 @@ func (f *fake) SetTyping(_ context.Context, _ string, _ int64, topic string, _ [
 	return nil
 }
 
-func ring(t *testing.T, b byte) *envelope.Keyring {
+// world is a set of parties that share stream descriptors: the relay
+// and an edge. Different worlds do not share keys.
+type world struct {
+	relay, edge device.Device
+	descs       map[[2]int64][]byte // (stream, epoch) -> descriptor
+}
+
+var (
+	worlds  = map[byte]*world{}
+	ringsOf = map[*envelope.Ring]byte{}
+	edges   = map[*envelope.Ring]*envelope.Ring{}
+)
+
+func newDevice(t *testing.T) device.Device {
 	t.Helper()
-	k, err := envelope.NewKeyring(map[uint32][]byte{1: bytes.Repeat([]byte{b}, envelope.KeySize)})
+	var b bytes.Buffer
+	if err := device.GenerateFile(&b, nil); err != nil {
+		t.Fatal(err)
+	}
+	d, err := device.OpenFile(b.Bytes(), device.HeapAlloc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return k
+	return d
+}
+
+func getWorld(t *testing.T, b byte) *world {
+	t.Helper()
+	w, ok := worlds[b]
+	if !ok {
+		w = &world{relay: newDevice(t), edge: newDevice(t), descs: map[[2]int64][]byte{}}
+		worlds[b] = w
+	}
+	return w
+}
+
+func (w *world) desc(t *testing.T, stream int64, e uint32) []byte {
+	t.Helper()
+	k := [2]int64{stream, int64(e)}
+	if d, ok := w.descs[k]; ok {
+		return d
+	}
+	d, err := envelope.NewDescriptor(stream, e, []device.Public{w.relay.Public(), w.edge.Public()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.descs[k] = d
+	return d
+}
+
+func load(t *testing.T, w *world, dev device.Device, epochs ...uint32) *envelope.Ring {
+	t.Helper()
+	r := envelope.NewRing(dev, nil)
+	for _, e := range epochs {
+		for _, sid := range []int64{sealed, 1} {
+			if err := r.AddDescriptor(w.desc(t, sid, e)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return r
+}
+
+// ring is a new relay ring of world b, epoch 1.
+func ring(t *testing.T, b byte) *envelope.Ring { return ringEpochs(t, b, 1) }
+
+func ringEpochs(t *testing.T, b byte, epochs ...uint32) *envelope.Ring {
+	t.Helper()
+	r := load(t, getWorld(t, b), getWorld(t, b).relay, epochs...)
+	ringsOf[r] = b
+	return r
+}
+
+// edge is the edge ring that goes with relay ring k.
+func edge(t *testing.T, k *envelope.Ring) *envelope.Ring {
+	t.Helper()
+	e, ok := edges[k]
+	if !ok {
+		w := getWorld(t, ringsOf[k])
+		e = load(t, w, w.edge, k.Epochs(sealed)...)
+		edges[k] = e
+	}
+	return e
+}
+
+// edgeOpen opens a relay message as the edge does: it reads the keys
+// topic on the fake server first.
+func edgeOpen(t *testing.T, f *fake, k *envelope.Ring, m zulipproto.Message) (envelope.Payload, error) {
+	t.Helper()
+	e := edge(t, k)
+	for _, b := range f.list() {
+		if e.IsKeysToken(sealed, b.Topic) {
+			if err := e.AddBundle(sealed, b.Content); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return e.Open(envelope.Context{StreamID: sealed, SenderID: m.SenderID}, m.Topic, m.Content)
+}
+
+// bodies is what the relay sent, without key bundles.
+func bodies(f *fake) []zulipproto.Message {
+	var out []zulipproto.Message
+	for _, m := range f.sent {
+		if !envelope.IsBundle(m.Content) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 type logs struct{ lines []string }
@@ -215,10 +336,18 @@ func setup(t *testing.T, mod func(*Channel)) (*Client, *fake, *Channel, *logs) {
 }
 
 // humanSays puts a message on the fake server the way a zlite-edge
-// seals a home user's send.
-func humanSays(t *testing.T, f *fake, k *envelope.Keyring, topic, text, sender string) int64 {
+// seals a home user's send, after its key bundle.
+func humanSays(t *testing.T, f *fake, k *envelope.Ring, topic, text, sender string) int64 {
 	t.Helper()
-	tok, body, err := k.Seal(envelope.Context{StreamID: sealed, SenderID: human}, envelope.Payload{Topic: topic, Content: text, Sender: sender})
+	e := edge(t, k)
+	if tok, b, ok, err := e.Pending(sealed); err != nil {
+		t.Fatal(err)
+	} else if ok {
+		f.next++
+		f.msgs[f.next] = zulipproto.Message{ID: f.next, SenderID: human, StreamID: sealed, Topic: tok, Content: b, Type: zulipproto.MessageTypeStream}
+		e.Confirm(sealed)
+	}
+	tok, body, err := e.Seal(envelope.Context{StreamID: sealed, SenderID: human}, envelope.Payload{Topic: topic, Content: text, Sender: sender})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,11 +400,11 @@ func TestSendEditMoveRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := f.msgs[id]
-	if !envelope.IsToken(raw.Topic) || !strings.HasPrefix(raw.Content, "zb1.1.") || strings.Contains(raw.Content, "hello") {
+	if !envelope.IsToken(raw.Topic) || !strings.HasPrefix(raw.Content, "zb2.1.") || strings.Contains(raw.Content, "hello") {
 		t.Fatalf("server sees plaintext: %+v", raw)
 	}
 	// The edge (another holder of the key) opens it with the bot as sender.
-	p, err := ring(t, 1).Open(envelope.Context{StreamID: sealed, SenderID: self}, raw.Topic, raw.Content)
+	p, err := edgeOpen(t, f, ch.Ring, raw)
 	if err != nil || p.Topic != "design" || p.Content != "hello" || p.Sender != "" {
 		t.Fatalf("edge view: %v %+v", err, p)
 	}
@@ -326,7 +455,7 @@ func TestSendRefusedAndErrors(t *testing.T) {
 	if _, err := c.SendDirectMessage(ctx, []int64{1}, "x"); !errors.Is(err, errBoom) {
 		t.Fatal(err)
 	}
-	if len(f.sent) != 0 {
+	if len(bodies(f)) != 0 {
 		t.Fatal("refused send reached the server")
 	}
 }
@@ -466,7 +595,7 @@ func TestReadsOpenAndDrop(t *testing.T) {
 
 func TestTopicsTypingDelete(t *testing.T) {
 	c, f, ch, _ := setup(t, nil)
-	ch.Ring = mustRing(t, map[uint32]byte{1: 1, 2: 2})
+	ch.Ring = ringEpochs(t, 1, 1, 2)
 	tok := c.token(ch, "known")
 	f.topic = []string{tok, "t.unknownunknownunknown"}
 	got, err := c.Topics(ctx, sealed)
@@ -495,18 +624,6 @@ func TestTopicsTypingDelete(t *testing.T) {
 	if out := c.narrow(n); out[1].Operand == "x" || out[2].Operand != int64(1) {
 		t.Fatal("not rewritten")
 	}
-}
-
-func mustRing(t *testing.T, keys map[uint32]byte) *envelope.Keyring {
-	m := map[uint32][]byte{}
-	for e, b := range keys {
-		m[e] = bytes.Repeat([]byte{b}, envelope.KeySize)
-	}
-	k, err := envelope.NewKeyring(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return k
 }
 
 func TestMemoryIsBounded(t *testing.T) {
@@ -621,11 +738,12 @@ func TestLongPostIsSplit(t *testing.T) {
 	line := strings.Repeat("é", Budget*2/3) + "\n"
 	text := line + line + strings.Repeat("x", Budget+5)
 	id, err := c.SendMessage(ctx, sealed, "t", text)
-	if err != nil || len(f.sent) != 4 || id != f.sent[0].ID {
-		t.Fatalf("%v %d", err, len(f.sent))
+	sent := bodies(f)
+	if err != nil || len(sent) != 4 || id != sent[0].ID {
+		t.Fatalf("%v %d", err, len(sent))
 	}
 	var got string
-	for _, m := range f.sent {
+	for _, m := range sent {
 		p, err := ch.Ring.Open(envelope.Context{StreamID: sealed, SenderID: self}, m.Topic, m.Content)
 		if err != nil {
 			t.Fatal(err)

@@ -34,7 +34,7 @@ type Declassify struct {
 const doneLabel = "declassified"
 
 // load reads the done set once.
-func (d *Declassify) load(ring *envelope.Keyring) error {
+func (d *Declassify) load(ring *envelope.Ring) error {
 	if d.done != nil {
 		return nil
 	}
@@ -63,7 +63,7 @@ func (d *Declassify) load(ring *envelope.Keyring) error {
 }
 
 // save writes the done set, sealed. The write is atomic.
-func (d *Declassify) save(ring *envelope.Keyring) error {
+func (d *Declassify) save(ring *envelope.Ring) error {
 	if d.DonePath == "" {
 		return nil
 	}

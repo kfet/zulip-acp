@@ -1,11 +1,10 @@
-filippo.io/age,https://github.com/FiloSottile/age/blob/v1.3.2/LICENSE,BSD-3-Clause
-filippo.io/hpke,https://github.com/FiloSottile/hpke/blob/v0.4.0/LICENSE,BSD-3-Clause
 github.com/coder/acp-go-sdk,https://github.com/coder/acp-go-sdk/blob/v0.20.0/LICENSE,Apache-2.0
 github.com/coder/websocket,https://github.com/coder/websocket/blob/v1.8.15/LICENSE.txt,ISC
+github.com/google/go-tpm,https://github.com/google/go-tpm/blob/v0.9.8/LICENSE,Apache-2.0
 github.com/kfet/acp-kit,https://github.com/kfet/acp-kit/blob/v0.54.2/LICENSE,MIT
 github.com/kfet/distkit,https://github.com/kfet/distkit/blob/v0.1.10/LICENSE,MIT
 github.com/kfet/zulip-acp,https://github.com/kfet/zulip-acp/blob/HEAD/LICENSE,MIT
-github.com/kfet/zulip-seal,https://github.com/kfet/zulip-seal/blob/v0.2.1/LICENSE,MIT
+github.com/kfet/zulip-seal,https://github.com/kfet/zulip-seal/blob/v0.3.0/LICENSE,MIT
 golang.org/x/crypto,https://cs.opensource.google/go/x/crypto/+/v0.59.0:LICENSE,BSD-3-Clause
 golang.org/x/image,https://cs.opensource.google/go/x/image/+/v0.31.0:LICENSE,BSD-3-Clause
 golang.org/x/sys,https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE,BSD-3-Clause

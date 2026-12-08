@@ -1003,7 +1003,7 @@ func TestMessagesAfter(t *testing.T) {
 func TestMoveAndEdit(t *testing.T) {
 	ts := newServer(t, func(recordedReq) (int, string) { return 200, okJSON("") })
 	c := newClient(t, ts)
-	if err := c.MoveAndEdit(context.Background(), 7, "t.new", "zb1.1.body"); err != nil {
+	if err := c.MoveAndEdit(context.Background(), 7, "t.new", "zb2.1.body"); err != nil {
 		t.Fatal(err)
 	}
 	req := ts.requests()[0]
@@ -1012,7 +1012,7 @@ func TestMoveAndEdit(t *testing.T) {
 	}
 	for k, want := range map[string]string{
 		"topic":                           "t.new",
-		"content":                         "zb1.1.body",
+		"content":                         "zb2.1.body",
 		"propagate_mode":                  "change_one",
 		"send_notification_to_old_thread": "false",
 		"send_notification_to_new_thread": "false",
