@@ -76,6 +76,9 @@ Strict mode makes sure that no config can open a plaintext path:
   channel, every direct message (owner notices and update offers
   included), and every upload. The large-file upload paths are off.
 - A key that does not load stops the relay, in strict mode and out of it.
+- A key kept in plaintext at rest (`key_file`, or `key_age` with a
+  native identity) stops the relay, as does a key that cannot be held in
+  locked memory or a process whose core dumps cannot be turned off.
 - **`zulip-acp check-config` checks the same rules without the server**
   (and so does every start and reload): it lists every problem at once —
   each unsealed channel, view, notice, route or archive target, `dms`,
@@ -116,24 +119,25 @@ host; neither reaches the Zulip server.
    all of its sealed streams. Make it with `zlite-bridge keygen -epoch 1
    -out stream.keys` and enrol it to the edge as the zlite-relay README
    tells (`zlite-edge identity`, `zlite-bridge wrap`, `zlite-edge
-   unwrap`). Never send the key through the Zulip server. Put a copy on
-   the relay host with mode 0600.
-2. **Edge.** Add the channel to the `streams` list of the edge config
+   unwrap`). Never send the key through the Zulip server.
+2. **Protect the key on the relay host** (next section), then delete the
+   plaintext copy.
+3. **Edge.** Add the channel to the `streams` list of the edge config
    (`{"id": <channel id>, "name": "<channel name>"}`) and restart the
    edge.
-3. **Relay.** Serve the channel and seal it:
+4. **Relay.** Serve the channel and seal it, for example on a Mac:
 
    ```json
    {
-     "channels": ["work"],
+     "seal": { "required": true },
+     "channels": ["12"],
      "sealed_channels": [
        {
          "channel": "12",
-         "key_file": "/path/to/stream.keys",
-         "declassify": {
-           "channel": "notes",
-           "topic": "declassified",
-           "owner_ids": [8]
+         "key_age": {
+           "file": "/path/to/stream.keys.age",
+           "identity": "/path/to/se.identity",
+           "plugin_dir": "/opt/homebrew/bin"
          }
        }
      ]
@@ -142,15 +146,77 @@ host; neither reaches the Zulip server.
 
    Give the channel by id: a sealed channel that the relay cannot find
    stops the relay at start, so that it can never serve the channel in
-   plaintext.
+   plaintext. Run `zulip-acp check-config` before every reload.
 
-On Linux the relay holds the keys in `memfd_secret` memory. On a platform
-without it (macOS) the keys are in ordinary memory, and the relay logs a
-warning.
+## Key at rest
+
+Set exactly one of these per sealed channel:
+
+| Key | Where it rests | Platform |
+|---|---|---|
+| `key_age` | the key file, encrypted with age to a hardware plugin identity. The plugin unwraps it at start | macOS: **Secure Enclave** (age-plugin-se). Linux: TPM (age-plugin-tpm) |
+| `key_credential` | a systemd credential, encrypted by `systemd-creds` with the **TPM**, decrypted by systemd for the unit | Linux |
+| `key_file` + `insecure_key_file: true` | the key file in plaintext (mode 0600) | any; testing only |
+
+`seal.required` and `check-config` refuse a plaintext key: `key_file`,
+and a `key_age` whose identity is a native age key (the identity on disk
+opens the key file).
+
+**macOS (Secure Enclave).** The relay uses no cgo: an unsigned binary
+cannot keep its own key in the Secure Enclave or in a device-only
+Keychain item (both need a signed entitlement). age-plugin-se can: its
+P-256 key is made in the Secure Enclave, is bound to this Mac
+(ThisDeviceOnly) and cannot be exported. The identity file holds only a
+handle that no other device can use.
+
+```sh
+brew install age age-plugin-se
+age-plugin-se keygen --access-control=none -o ~/.config/zulip-acp/se.identity
+chmod 600 ~/.config/zulip-acp/se.identity
+age -r "$(age-plugin-se recipients -i ~/.config/zulip-acp/se.identity)" \
+    -o ~/.config/zulip-acp/stream.keys.age stream.keys
+rm -P stream.keys        # keep the original only where you enrolled the edge
+```
+
+`--access-control=none` is needed because the relay starts with no user
+present: a key that asks for Touch ID or a password cannot be unwrapped
+by a launchd agent. `plugin_dir` must be absolute: the relay looks for
+`age-plugin-se` there and nowhere else (launchd has a short `PATH`), and
+refuses a plugin, or a plugin directory, that group or others can
+write. age-plugin-se needs `HOME`: a launchd agent gets it from its
+user, but if the plist sets `EnvironmentVariables`, keep `HOME` in it.
+
+**Linux (TPM, systemd).** Encrypt the key file to the TPM and give it to
+the unit:
+
+```sh
+systemd-creds encrypt --with-key=tpm2 --name=zulip-acp-stream stream.keys \
+    /etc/credstore.encrypted/zulip-acp-stream     # system unit
+# a user unit needs systemd 256 or later: systemd-creds --user encrypt ...
+shred -u stream.keys
+```
+
+```ini
+[Service]
+LoadCredentialEncrypted=zulip-acp-stream:/etc/credstore.encrypted/zulip-acp-stream
+```
+
+and set `"key_credential": "zulip-acp-stream"`. `check-config` run
+outside the unit cannot see the credential and does not check it; the
+start does. Or use `key_age` with age-plugin-tpm.
+
+**Key in memory.** On Linux the keys are in `memfd_secret` pages (not in
+the kernel direct map, not readable through `/proc/<pid>/mem`); on macOS
+in `mlock`ed pages. The relay turns off core dumps, and on macOS denies
+debugger attach (`PT_DENY_ATTACH`). A Linux relay stays dumpable, so
+that `zulip-acp status` can still find it. With `seal.required`, the
+relay does not start when it cannot lock the memory or turn off core
+dumps.
 
 ## Rotation
 
 Add an epoch to the key file (`zlite-bridge keygen -epoch N+1`), enrol it
-to the edge again, and copy it to the relay. Reload the relay. New
+to the edge again, and protect it on the relay host again (`key_age` or
+`key_credential`). Reload the relay. New
 messages use the newest epoch; old epochs stay to read history. Topic
 tokens change with the epoch, so a topic continues under a new token.

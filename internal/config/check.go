@@ -45,7 +45,7 @@ func (c *Config) Check() error {
 			return err
 		}
 	}
-	return c.checkSealKeys()
+	return c.checkSealKeys(os.Getenv)
 }
 
 // CheckFile loads path, applies the environment and runs Check. It is

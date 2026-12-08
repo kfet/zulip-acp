@@ -9,6 +9,7 @@ import (
 
 	"github.com/kfet/zulip-acp/internal/zulipproto"
 	"github.com/kfet/zulip-seal/keyfile"
+	"github.com/kfet/zulip-seal/keysource"
 )
 
 // DefaultDeclassifyEmoji is the reaction that declassifies a message
@@ -23,9 +24,23 @@ type SealedChannel struct {
 	// channel that does not resolve stops the relay at start, because
 	// the relay could otherwise serve it in plaintext.
 	Channel string `json:"channel"`
-	// KeyFile is the key file ("<epoch> <base64url key>" lines, mode
-	// 0600) made by `zlite-bridge keygen` and enrolled to the edge.
-	KeyFile string `json:"key_file"`
+	// KeyAge is the key file ("<epoch> <base64url key>" lines, made by
+	// `zlite-bridge keygen` and enrolled to the edge) encrypted with age
+	// to a hardware-backed plugin identity: age-plugin-se (Secure
+	// Enclave) on macOS, age-plugin-tpm on Linux. Set exactly one of
+	// key_age, key_credential and key_file.
+	KeyAge *KeyAge `json:"key_age,omitempty"`
+	// KeyCredential is the name of a systemd credential that holds the
+	// key file (LoadCredentialEncrypted= of a file made with
+	// `systemd-creds encrypt --with-key=tpm2`).
+	KeyCredential string `json:"key_credential,omitempty"`
+	// KeyFile is the key file in PLAINTEXT (mode 0600). Insecure: it
+	// needs insecure_key_file, and seal.required refuses it.
+	KeyFile string `json:"key_file,omitempty"`
+	// InsecureKeyFile permits a key kept in plaintext at rest: key_file,
+	// or a key_age whose identity is a native age key and not a
+	// hardware plugin.
+	InsecureKeyFile bool `json:"insecure_key_file,omitempty"`
 	// TopicCache is where the token → topic name map is saved, sealed.
 	// Default: <state_dir>/sealed/<channel id>.topics.
 	TopicCache string `json:"topic_cache,omitempty"`
@@ -47,6 +62,27 @@ type Declassify struct {
 	OwnerIDs []int64 `json:"owner_ids"`
 }
 
+// KeyAge is an age-encrypted key file.
+type KeyAge struct {
+	// File is the encrypted key file.
+	File string `json:"file"`
+	// Identity is the age identity file (mode 0600), e.g. made by
+	// `age-plugin-se keygen --access-control=none`.
+	Identity string `json:"identity"`
+	// PluginDir is the absolute directory of the plugin binary
+	// (age-plugin-<name>). The relay looks for the plugin there only.
+	PluginDir string `json:"plugin_dir,omitempty"`
+}
+
+// KeySource is where the key of s rests.
+func (s SealedChannel) KeySource() keysource.Source {
+	src := keysource.Source{File: s.KeyFile, Credential: s.KeyCredential}
+	if a := s.KeyAge; a != nil {
+		src.Age = &keysource.Age{File: a.File, Identity: a.Identity, PluginDir: a.PluginDir}
+	}
+	return src
+}
+
 // GetEmoji returns the declassify emoji.
 func (d *Declassify) GetEmoji() string {
 	if d.Emoji == "" {
@@ -58,7 +94,7 @@ func (d *Declassify) GetEmoji() string {
 // ResolvedSealed is a sealed channel with ids.
 type ResolvedSealed struct {
 	StreamID   int64
-	KeyFile    string
+	Key        keysource.Source
 	TopicCache string
 	// DonePath keeps the ids already declassified (sealed).
 	DonePath   string
@@ -76,8 +112,14 @@ type ResolvedDeclassify struct {
 func (c *Config) validateSealed() error {
 	for i, s := range c.SealedChannels {
 		field := "sealed_channels[" + strconv.Itoa(i) + "]"
-		if strings.TrimSpace(s.Channel) == "" || strings.TrimSpace(s.KeyFile) == "" {
-			return fmt.Errorf("%s needs a channel and a key_file", field)
+		if strings.TrimSpace(s.Channel) == "" {
+			return fmt.Errorf("%s needs a channel", field)
+		}
+		if err := s.KeySource().Validate(); err != nil {
+			return fmt.Errorf("%s: %v (key_age, key_credential or key_file)", field, err)
+		}
+		if s.KeyFile != "" && !s.InsecureKeyFile {
+			return fmt.Errorf("%s.key_file keeps the key in plaintext: use key_age or key_credential, or set insecure_key_file", field)
 		}
 		d := s.Declassify
 		if d == nil {
@@ -123,7 +165,7 @@ func (c *Config) ResolveSealed(available []zulipproto.Stream) ([]ResolvedSealed,
 		dir := filepath.Join(c.StateDir, "sealed")
 		r := ResolvedSealed{
 			StreamID:   id,
-			KeyFile:    s.KeyFile,
+			Key:        s.KeySource(),
 			TopicCache: s.TopicCache,
 			DonePath:   filepath.Join(dir, strconv.FormatInt(id, 10)+".declassified"),
 		}
@@ -233,25 +275,47 @@ func (c *Config) validateSealRequired() error {
 	return errors.Join(errs...)
 }
 
-// checkSealKeys reads and parses the key file of every sealed channel,
-// and frees the keys at once. It reports every bad file, by path and
-// reason; it never prints a key.
-func (c *Config) checkSealKeys() error {
+// checkSealKeys checks where every sealed key rests, without
+// unwrapping it: files exist with safe modes, an age identity parses and
+// its plugin is in place, a plain key file parses. A key in plaintext at
+// rest is an error unless insecure_key_file is set, and always in strict
+// mode. It reports every bad key, by field and path; never a key.
+func (c *Config) checkSealKeys(getenv func(string) string) error {
 	var errs []error
 	for i, s := range c.SealedChannels {
-		data, err := keyfile.ReadPrivate(s.KeyFile)
-		if err == nil {
-			var release func()
-			_, release, err = keyfile.Parse(data, keyfile.HeapAlloc)
-			if err == nil {
-				release()
-			}
+		field := fmt.Sprintf("sealed_channels[%d]", i)
+		err := s.KeySource().Check(getenv)
+		insecure := errors.Is(err, keysource.ErrInsecure)
+		switch {
+		case insecure && c.SealRequired():
+			err = fmt.Errorf("seal.required refuses a key in plaintext at rest: %v", err)
+		case insecure && !s.InsecureKeyFile:
+			err = fmt.Errorf("%v: set insecure_key_file to permit it", err)
+		case insecure:
+			err = nil
+		}
+		if err == nil && s.KeyFile != "" {
+			err = parseKeyFile(s.KeyFile)
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("sealed_channels[%d].key_file %s: %v", i, s.KeyFile, err))
+			errs = append(errs, fmt.Errorf("%s key: %v", field, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// parseKeyFile parses a plain key file and frees the keys at once.
+func parseKeyFile(path string) error {
+	data, err := keyfile.ReadPrivate(path)
+	if err != nil {
+		return err
+	}
+	_, release, err := keyfile.Parse(data, keyfile.HeapAlloc)
+	if err != nil {
+		return err
+	}
+	release()
+	return nil
 }
 
 // CheckSealRequired is the start check of strict mode: every served

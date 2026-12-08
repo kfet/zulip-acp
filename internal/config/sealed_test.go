@@ -12,10 +12,10 @@ import (
 func TestValidateSealed(t *testing.T) {
 	good := Declassify{Channel: "notes", Topic: "out", OwnerIDs: []int64{1}}
 	bad := []SealedChannel{
-		{Channel: "", KeyFile: "k"},
-		{Channel: "w", KeyFile: " "},
-		{Channel: "w", KeyFile: "k", Declassify: &Declassify{Channel: "n", Topic: "t"}},
-		{Channel: "w", KeyFile: "k", Declassify: &Declassify{Channel: "n", Topic: "t", OwnerIDs: []int64{1}, Emoji: ":x:"}},
+		{Channel: "", KeyCredential: "k"},
+		{Channel: "w"},
+		{Channel: "w", KeyCredential: "k", Declassify: &Declassify{Channel: "n", Topic: "t"}},
+		{Channel: "w", KeyCredential: "k", Declassify: &Declassify{Channel: "n", Topic: "t", OwnerIDs: []int64{1}, Emoji: ":x:"}},
 	}
 	for i, s := range bad {
 		c := &Config{SealedChannels: []SealedChannel{s}}
@@ -23,7 +23,7 @@ func TestValidateSealed(t *testing.T) {
 			t.Errorf("case %d: %v", i, err)
 		}
 	}
-	c := &Config{SealedChannels: []SealedChannel{{Channel: "w", KeyFile: "k"}, {Channel: "x", KeyFile: "k", Declassify: &good}}}
+	c := &Config{SealedChannels: []SealedChannel{{Channel: "w", KeyCredential: "k"}, {Channel: "x", KeyCredential: "k", Declassify: &good}}}
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestValidateSealed(t *testing.T) {
 func TestResolveSealed(t *testing.T) {
 	avail := []zulipproto.Stream{{StreamID: 7, Name: "work"}, {StreamID: 8, Name: "notes"}}
 	c := &Config{StateDir: "/state", SealedChannels: []SealedChannel{
-		{Channel: "work", KeyFile: "/k", Declassify: &Declassify{Channel: "8", Topic: "out", OwnerIDs: []int64{1}}},
+		{Channel: "work", KeyCredential: "k", Declassify: &Declassify{Channel: "8", Topic: "out", OwnerIDs: []int64{1}}},
 	}}
 	got, err := c.ResolveSealed(avail)
 	if err != nil || len(got) != 1 {
@@ -51,10 +51,10 @@ func TestResolveSealed(t *testing.T) {
 		t.Fatal("topic_cache")
 	}
 	for i, s := range [][]SealedChannel{
-		{{Channel: "gone", KeyFile: "k"}},
-		{{Channel: "work", KeyFile: "k"}, {Channel: "7", KeyFile: "k"}},
-		{{Channel: "work", KeyFile: "k", Declassify: &Declassify{Channel: "gone"}}},
-		{{Channel: "work", KeyFile: "k", Declassify: &Declassify{Channel: "notes"}}, {Channel: "notes", KeyFile: "k"}},
+		{{Channel: "gone", KeyCredential: "k"}},
+		{{Channel: "work", KeyCredential: "k"}, {Channel: "7", KeyCredential: "k"}},
+		{{Channel: "work", KeyCredential: "k", Declassify: &Declassify{Channel: "gone"}}},
+		{{Channel: "work", KeyCredential: "k", Declassify: &Declassify{Channel: "notes"}}, {Channel: "notes", KeyCredential: "k"}},
 	} {
 		c := &Config{SealedChannels: s}
 		if _, err := c.ResolveSealed(avail); err == nil {
@@ -64,8 +64,8 @@ func TestResolveSealed(t *testing.T) {
 }
 
 func TestValidateSealRequired(t *testing.T) {
-	sc := []SealedChannel{{Channel: "7", KeyFile: "k"}}
-	dc := []SealedChannel{{Channel: "7", KeyFile: "k", Declassify: &Declassify{Channel: "n", Topic: "t", OwnerIDs: []int64{1}}}}
+	sc := []SealedChannel{{Channel: "7", KeyCredential: "k"}}
+	dc := []SealedChannel{{Channel: "7", KeyCredential: "k", Declassify: &Declassify{Channel: "n", Topic: "t", OwnerIDs: []int64{1}}}}
 	req := &SealPolicy{Required: true}
 	for i, c := range []*Config{
 		{Seal: req},
@@ -114,7 +114,7 @@ func TestValidateSealRequiredReportsEverything(t *testing.T) {
 		DMs:      true,
 		Files:    &Files{PublicURL: "https://relay.example"},
 		Channels: []string{"work", "home", ChannelSentinel},
-		SealedChannels: []SealedChannel{{Channel: "work", KeyFile: "k",
+		SealedChannels: []SealedChannel{{Channel: "work", KeyCredential: "k",
 			Declassify: &Declassify{Channel: "notes", Topic: "t", OwnerIDs: []int64{1}}}},
 		Routes:         []Route{{From: "work", To: "home"}},
 		Views:          []View{{At: "home/list"}},
@@ -132,12 +132,12 @@ func TestValidateSealRequiredReportsEverything(t *testing.T) {
 	}
 	// With the flag, a declassify into a sealed channel is still wrong.
 	c = &Config{Seal: &SealPolicy{Required: true, AllowDeclassify: true}, Channels: []string{"work"},
-		SealedChannels: []SealedChannel{{Channel: "work", KeyFile: "k", Declassify: &Declassify{Channel: "work", Topic: "t", OwnerIDs: []int64{1}}}}}
+		SealedChannels: []SealedChannel{{Channel: "work", KeyCredential: "k", Declassify: &Declassify{Channel: "work", Topic: "t", OwnerIDs: []int64{1}}}}}
 	if err := c.validateSealRequired(); err == nil || !strings.Contains(err.Error(), "is sealed") {
 		t.Fatal(err)
 	}
 	c = &Config{Seal: &SealPolicy{Required: true}, Channels: []string{"work"}, Views: []View{{At: "work/x"}},
-		SealedChannels: []SealedChannel{{Channel: "work", KeyFile: "k"}}}
+		SealedChannels: []SealedChannel{{Channel: "work", KeyCredential: "k"}}}
 	if err := c.validateSealRequired(); err != nil {
 		t.Fatal(err)
 	}
@@ -148,23 +148,73 @@ func TestValidateSealRequiredReportsEverything(t *testing.T) {
 
 func TestCheckSealKeys(t *testing.T) {
 	dir := t.TempDir()
-	good := filepath.Join(dir, "good")
-	os.WriteFile(good, []byte("1 AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\n"), 0o600)
-	open := filepath.Join(dir, "open")
-	os.WriteFile(open, []byte("1 AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\n"), 0o644)
-	junk := filepath.Join(dir, "junk")
-	os.WriteFile(junk, []byte("SECRETJUNK"), 0o600)
-	c := &Config{SealedChannels: []SealedChannel{{KeyFile: good}, {KeyFile: filepath.Join(dir, "none")}, {KeyFile: open}, {KeyFile: junk}}}
-	err := c.checkSealKeys()
+	goodKey := "1 AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\n"
+	write := func(name, body string, mode os.FileMode) string {
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, []byte(body), mode)
+		return p
+	}
+	good := write("good", goodKey, 0o600)
+	open := write("open", goodKey, 0o644)
+	junk := write("junk", "SECRETJUNK", 0o600)
+	noEnv := func(string) string { return "" }
+
+	c := &Config{SealedChannels: []SealedChannel{
+		{KeyFile: good, InsecureKeyFile: true},                       // [0] ok
+		{KeyFile: filepath.Join(dir, "none"), InsecureKeyFile: true}, // [1] missing
+		{KeyFile: open, InsecureKeyFile: true},                       // [2] too open
+		{KeyFile: junk, InsecureKeyFile: true},                       // [3] does not parse
+		{KeyFile: good},                                              // [4] plaintext, not permitted
+		{KeyCredential: "stream"},                                    // [5] ok: not under a unit
+	}}
+	err := c.checkSealKeys(noEnv)
 	if err == nil {
 		t.Fatal("want errors")
 	}
-	for _, want := range []string{"[1]", "[2]", "too open", "[3]"} {
+	for _, want := range []string{"[1]", "[2]", "too open", "[3]", "[4]", "insecure_key_file"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %q: %v", want, err)
 		}
 	}
-	if strings.Contains(err.Error(), "[0]") || strings.Contains(err.Error(), "SECRETJUNK") || strings.Contains(err.Error(), "AQEB") {
-		t.Fatalf("bad report: %v", err)
+	for _, not := range []string{"[0]", "[5]", "SECRETJUNK", "AQEB"} {
+		if strings.Contains(err.Error(), not) {
+			t.Errorf("report holds %q: %v", not, err)
+		}
+	}
+	// Strict mode refuses a plaintext key even when it is permitted.
+	c = &Config{Seal: &SealPolicy{Required: true}, SealedChannels: []SealedChannel{{KeyFile: good, InsecureKeyFile: true}}}
+	if err := c.checkSealKeys(noEnv); err == nil || !strings.Contains(err.Error(), "seal.required") {
+		t.Fatal(err)
+	}
+	c = &Config{SealedChannels: []SealedChannel{{KeyFile: good, InsecureKeyFile: true}, {KeyCredential: "x"}}}
+	if err := c.checkSealKeys(noEnv); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKeySourceValidation(t *testing.T) {
+	for i, s := range []SealedChannel{
+		{Channel: "w", KeyFile: "k"},
+		{Channel: "w", KeyCredential: "a", KeyFile: "k", InsecureKeyFile: true},
+		{Channel: "w", KeyAge: &KeyAge{File: "f"}},
+	} {
+		c := &Config{SealedChannels: []SealedChannel{s}}
+		if err := c.Validate(); err == nil {
+			t.Errorf("case %d: want error", i)
+		}
+	}
+	s := SealedChannel{KeyAge: &KeyAge{File: "f", Identity: "i", PluginDir: "/d"}}
+	if src := s.KeySource(); src.Age == nil || src.Age.PluginDir != "/d" || src.File != "" {
+		t.Fatalf("%+v", src)
+	}
+	c := &Config{SealedChannels: []SealedChannel{{Channel: "w", KeyFile: "k", InsecureKeyFile: true}}}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParseKeyFileMissing(t *testing.T) {
+	if err := parseKeyFile(filepath.Join(t.TempDir(), "none")); err == nil {
+		t.Fatal("want error")
 	}
 }

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Key at rest for sealed channels: `key_age` (the key file age-encrypted to a hardware plugin identity — the Secure Enclave on macOS with age-plugin-se, the TPM on Linux with age-plugin-tpm; the plugin is run only from `plugin_dir`) and `key_credential` (a systemd credential encrypted with the TPM). No cgo.
+- Key in memory on macOS: `mlock`ed pages, no core dumps, no debugger attach. A sealed relay turns off core dumps on Linux too. With `seal.required` the relay does not start without locked memory or without the core-dump limit.
+
+### Changed
+
+- **Breaking:** a plaintext `key_file` needs `insecure_key_file: true`, and `seal.required` and `check-config` refuse it (and a `key_age` with a native age identity). Move a key file to `key_age` or `key_credential`; see `docs/sealed-channels.md`.
+
 ## [0.88.0] - 2026-12-07
 
 ### Added

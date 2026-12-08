@@ -23,13 +23,21 @@ var secretAlloc = func(n int) ([]byte, func(), error) {
 	return b.Bytes(), b.Destroy, nil
 }
 
-// keyAlloc holds keys in secret memory, or in ordinary memory (with a
-// warning) on a platform without it, e.g. macOS.
-func keyAlloc(logf func(string, ...any)) keyfile.Alloc {
+// protect is the process-protection seam: no core dumps (and on macOS
+// no debugger attach).
+var protect = secmem.Protect
+
+// keyAlloc holds keys in secret memory: memfd_secret on Linux, mlock'ed
+// pages on macOS. Where that fails, strict mode refuses; otherwise the
+// keys go to ordinary memory with a warning.
+func keyAlloc(strict bool, logf func(string, ...any)) keyfile.Alloc {
 	return func(n int) ([]byte, func(), error) {
 		b, free, err := secretAlloc(n)
 		if err == nil {
 			return b, free, nil
+		}
+		if strict {
+			return nil, nil, fmt.Errorf("seal.required: no locked memory for the keys: %w", err)
 		}
 		logf("zulip-acp: WARN sealed keys are in ordinary memory: %v", err)
 		return keyfile.HeapAlloc(n)
@@ -54,15 +62,21 @@ func openSealed(chans []config.ResolvedSealed, inner sealing.Inner, self int64, 
 			all()
 		}
 	}()
+	if err := protect(); err != nil {
+		if strict {
+			return nil, nil, fmt.Errorf("seal.required: %w", err)
+		}
+		logf("zulip-acp: WARN core dumps of the sealed keys are possible: %v", err)
+	}
 	out := make([]sealing.Channel, 0, len(chans))
 	for _, r := range chans {
-		data, err := keyfile.ReadPrivate(r.KeyFile)
+		data, err := r.Key.Read(os.Getenv)
 		if err != nil {
-			return nil, nil, fmt.Errorf("sealed channel %d: %w", r.StreamID, err)
+			return nil, nil, fmt.Errorf("sealed channel %d: key: %w", r.StreamID, err)
 		}
-		ring, free, err := keyfile.Parse(data, keyAlloc(logf))
+		ring, free, err := keyfile.Parse(data, keyAlloc(strict, logf))
 		if err != nil {
-			return nil, nil, fmt.Errorf("sealed channel %d: %s: %w", r.StreamID, r.KeyFile, err)
+			return nil, nil, fmt.Errorf("sealed channel %d: key: %w", r.StreamID, err)
 		}
 		frees = append(frees, free)
 		for _, p := range []string{r.TopicCache, r.DonePath} {

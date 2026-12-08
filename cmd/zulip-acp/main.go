@@ -295,6 +295,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	// openSealed may run an age plugin and switches PATH while it does
+	// (keysource.Read). It must run before anything that starts a
+	// process: the agent, the MCP host, any probe.
 	sealedClient, releaseKeys, err := openSealed(sealedChans, zc, me.UserID, cfg.SealRequired(), log.Printf)
 	if err != nil {
 		log.Fatalf("config: %v", err)
