@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.90.1] - 2026-12-08
+
 ### Fixed
 - Sealed channels: the relay no longer tries the topic status mark (a move of the whole topic, which a sealed channel refuses), so it no longer logs an error at each new conversation.
 - Sealed channels: files left in the outbox are not sent, as before, but now the relay logs the refusal (channel id and a count only) and adds a notice to the answer. In strict mode the system prompt tells the agent that files are off, so that it does not promise an attachment.
