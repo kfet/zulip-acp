@@ -2214,10 +2214,10 @@ func (h *Handler) sealMarker() string {
 // still writing the file. Uploaded files move to outbox/.sent/ so a
 // follow-up turn does not re-upload them.
 func (h *Handler) uploadOutbox(ctx context.Context, key journal.Key, cwd string) string {
-	if err := h.uploadAllowed(key); err != nil {
-		return ""
-	}
 	dir := filepath.Join(cwd, OutboxDir)
+	if err := h.uploadAllowed(key); err != nil {
+		return h.refuseOutbox(key, dir)
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -2246,6 +2246,25 @@ func (h *Handler) uploadOutbox(ctx context.Context, key journal.Key, cwd string)
 		return ""
 	}
 	return "\n\n**Attachments:**\n" + strings.Join(links, "\n")
+}
+
+// refuseOutbox handles an outbox in a conversation where files are off:
+// it logs the refusal (ids and a count only, no file names) and returns a
+// notice for the answer, so that the user does not wait for an attachment
+// that the agent promised. The files stay in the outbox.
+func (h *Handler) refuseOutbox(key journal.Key, dir string) string {
+	entries, _ := os.ReadDir(dir)
+	n := 0
+	for _, e := range entries {
+		if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	h.cfg.Logf("handler: channel %d: %d outbox file(s) not sent: files are off in a sealed channel", key.StreamID, n)
+	return fmt.Sprintf("\n\n_Files are off in this sealed channel: %d file(s) in the outbox were not sent._", n)
 }
 
 func (h *Handler) uploadOne(ctx context.Context, dir, name string) (string, error) {

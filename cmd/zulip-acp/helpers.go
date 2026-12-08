@@ -74,6 +74,11 @@ func resolveArchive(ctx context.Context, cfg *config.Config, probe archiveProbe,
 		log.Printf("zulip-acp: topic archiving is disabled (\"archive_channel\": \"\")")
 		return 0, "", 0
 	}
+	if cfg.SealRequired() && cfg.ArchiveChannel == nil {
+		log.Printf("zulip-acp: topic archiving is OFF in strict mode: the default archive channel #%s is not sealed, "+
+			"and a move out of a sealed channel is refused. Name a sealed channel in \"archive_channel\" to archive.", want)
+		return 0, "", 0
+	}
 	s, ok := cfg.ResolveArchiveChannel(streams)
 	if !ok {
 		log.Printf("zulip-acp: topic archiving is OFF: no channel %q is visible to the bot. "+
@@ -271,10 +276,21 @@ func systemPromptProvider(cfgPath string, cfg *config.Config) func() string {
 		// before it picks a poll interval.
 		return kit.Compose(tmpl.Resolve(cfg.SystemPrompt, false,
 			buildSkillsCatalog(builtin, hostDir), cfg.GetSilentSentinel(), cfg.GetReactions(), cfg.DeleteEmoji(), widgetsSite, cfg.RelayMCP),
-			kit.LivenessNote(cfg.NoProgressTimeout()),
+			kit.Compose(kit.LivenessNote(cfg.NoProgressTimeout()), sealedFilesNote(cfg), ""),
 			// Rebuilt per session: notes change while the relay runs.
 			sysprompt.NotesIndex(os.DirFS(notesDir), notesDir))
 	}
+}
+
+// sealedFilesNote tells the agent that files are off, in strict mode
+// (every channel is sealed, and every upload is refused). Without it the
+// agent writes to the outbox and promises an attachment that never comes.
+func sealedFilesNote(cfg *config.Config) string {
+	if !cfg.SealRequired() {
+		return ""
+	}
+	return "Files are off: every channel here is sealed, and the server would keep a file in plaintext. " +
+		"Do not write files to ./outbox/ and do not promise an attachment: give the content in the message text."
 }
 
 // promptFile resolves a relative system_prompt_file against the

@@ -30,9 +30,13 @@ full design and wire forms.
 - **These are refused**, because the server would see plaintext or the
   envelope cannot follow:
   - widgets (`!opts` buttons, polls): the panel is posted as text;
-  - files (`send_file`, the outbox, the "answer.md" rescue upload);
+  - files (`send_file`, the outbox, the "answer.md" rescue upload). Files
+    left in the outbox stay there; the relay logs a count and adds a notice
+    to the answer. In strict mode the system prompt tells the agent that
+    files are off;
   - a topic move of more than one message (`rename_topic`, a resolve, the
-    topic status moves), and a move of a human's message;
+    topic status moves), and a move of a human's message. A sealed channel
+    gets no topic status mark;
   - a move into or out of a sealed channel (archive, routes);
   - a branch out of a sealed channel into another channel (`!branch`,
     the `branch` tool, :fork_and_knife:).
@@ -81,7 +85,9 @@ Strict mode makes sure that no config can open a plaintext path:
 - **Start.** The relay does not start unless every channel in `channels`
   is in `sealed_channels` and its key loads, `dms` is false, `channels`
   has no `"*"`, and every view and notify entry, route destination and
-  named `archive_channel` is a sealed channel. A `declassify` block stops the relay too, unless
+  named `archive_channel` is a sealed channel. With no `archive_channel`
+  set, topic archiving is off in strict mode (the default archive channel
+  is not sealed). A `declassify` block stops the relay too, unless
   `"allow_declassify": true` is set.
 - **Run time.** The relay refuses, and logs without content (only ids),
   every call that would reach an unsealed target: a post, edit, topic

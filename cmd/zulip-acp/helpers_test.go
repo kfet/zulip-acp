@@ -219,6 +219,7 @@ func TestResolveArchive(t *testing.T) {
 		{name: "no such channel", cfg: &config.Config{}, probe: &fakeMoveProbe{allowed: true}, served: served},
 		{name: "the destination is served", cfg: &config.Config{ArchiveChannel: &servedName}, probe: &fakeMoveProbe{allowed: true}, served: served},
 		{name: "realm policy says no", cfg: &config.Config{}, probe: &fakeMoveProbe{}, served: served},
+		{name: "strict mode, default archive", cfg: &config.Config{Seal: &config.SealPolicy{Required: true}}, probe: &fakeMoveProbe{allowed: true}, served: served},
 		{name: "cannot tell", cfg: &config.Config{}, probe: &fakeMoveProbe{err: errors.New("too old")}, served: served},
 	}
 	for _, tc := range cases {
@@ -673,5 +674,14 @@ func TestPromptFile(t *testing.T) {
 func TestSelfUpdateArgsSwapOnlySelf(t *testing.T) {
 	if got := strings.Join(selfUpdateArgs("/bin/z"), " "); got != "update -binary /bin/z" {
 		t.Fatal(got)
+	}
+}
+
+func TestSealedFilesNote(t *testing.T) {
+	if sealedFilesNote(&config.Config{}) != "" {
+		t.Fatal("note without strict mode")
+	}
+	if !strings.Contains(sealedFilesNote(&config.Config{Seal: &config.SealPolicy{Required: true}}), "./outbox/") {
+		t.Fatal("no note in strict mode")
 	}
 }

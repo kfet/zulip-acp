@@ -61,10 +61,19 @@ func TestSealedRefusesUploads(t *testing.T) {
 		t.Fatal(err)
 	}
 	cwd := t.TempDir()
-	os.MkdirAll(filepath.Join(cwd, OutboxDir), 0o755)
-	os.WriteFile(filepath.Join(cwd, OutboxDir, "f"), []byte("x"), 0o644)
+	// An empty or missing outbox: no notice.
 	if got := lh.h.uploadOutbox(context.Background(), journal.Channel(4, "t"), cwd); got != "" {
 		t.Fatal(got)
+	}
+	os.MkdirAll(filepath.Join(cwd, OutboxDir, "sub"), 0o755)
+	os.WriteFile(filepath.Join(cwd, OutboxDir, ".hidden"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(cwd, OutboxDir, "f"), []byte("x"), 0o644)
+	// A file: a notice with the count only, and the file stays.
+	if got := lh.h.uploadOutbox(context.Background(), journal.Channel(4, "t"), cwd); !strings.Contains(got, "1 file(s)") || strings.Contains(got, "f)") {
+		t.Fatal(got)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, OutboxDir, "f")); err != nil {
+		t.Fatal("file moved", err)
 	}
 	if len(lh.z.uploads) != 0 {
 		t.Fatal("uploaded")
@@ -140,5 +149,15 @@ func TestSealedTopicsShownOnlyInTheirChannel(t *testing.T) {
 	plainConv := journal.Conv{Key: journal.Channel(5, "open")}
 	if hh.h.shownIn(sealedConv, nil, 5) || !hh.h.shownIn(sealedConv, nil, 4) || !hh.h.shownIn(plainConv, nil, 4) {
 		t.Fatal("shownIn")
+	}
+}
+
+func TestSealedNoStatusMark(t *testing.T) {
+	lh := newLoopHarness(t, newAgent("ok"), func(c *Config) { sealedFour(c); c.TopicStatus = StatusResolve })
+	if lh.h.statusApplies(journal.Conv{Key: journal.Channel(4, "t")}) {
+		t.Fatal("status mark in a sealed channel")
+	}
+	if !lh.h.statusApplies(journal.Conv{Key: journal.Channel(5, "t")}) {
+		t.Fatal("no status mark in a plain channel")
 	}
 }

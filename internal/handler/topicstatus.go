@@ -218,8 +218,11 @@ func (h *Handler) idleTopic(conv journal.Conv) string {
 // A topic the widest prefix would push over MaxTopicLength gets no
 // status either: Zulip refuses the move, and it would be refused on
 // every turn.
+//
+// A sealed channel gets no status either: the mark is a move of the whole
+// topic, and a sealed channel refuses that.
 func (h *Handler) statusApplies(conv journal.Conv) bool {
-	if h.cfg.TopicStatus == StatusOff || conv.IsDM() {
+	if h.cfg.TopicStatus == StatusOff || conv.IsDM() || h.sealed(conv.Key) {
 		return false
 	}
 	base := journal.BaseTopic(conv.Topic)

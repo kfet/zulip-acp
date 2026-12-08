@@ -32,6 +32,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kfet/zulip-acp/internal/zulipproto"
@@ -156,6 +157,9 @@ type Client struct {
 	// keysRead is the newest keys-topic message id read, per channel
 	// and epoch. A later read asks only for newer messages.
 	keysRead map[[2]int64]int64
+	// keysFail is when the last keys-topic read failed, per channel and
+	// epoch. No new read starts within keysBackoff of it.
+	keysFail map[[2]int64]time.Time
 
 	// post serialises the post of a key bundle, so that two turns do not
 	// post the same bundle twice.
@@ -168,7 +172,7 @@ func New(cfg Config) (*Client, error) {
 	if cfg.Inner == nil {
 		return nil, errors.New("sealing: no client")
 	}
-	c := &Client{Inner: cfg.Inner, self: cfg.Self, strict: cfg.Strict, chans: map[int64]*Channel{}, logf: cfg.Logf, msgs: map[int64]meta{}, keysRead: map[[2]int64]int64{}}
+	c := &Client{Inner: cfg.Inner, self: cfg.Self, strict: cfg.Strict, chans: map[int64]*Channel{}, logf: cfg.Logf, msgs: map[int64]meta{}, keysRead: map[[2]int64]int64{}, keysFail: map[[2]int64]time.Time{}}
 	if c.logf == nil {
 		c.logf = func(string, ...any) {}
 	}
@@ -312,7 +316,11 @@ func (c *Client) readBundles(ctx context.Context, ch *Channel, e uint32) {
 	at := [2]int64{ch.StreamID, int64(e)}
 	c.mu.Lock()
 	last, read := c.keysRead[at]
+	failed, ok := c.keysFail[at]
 	c.mu.Unlock()
+	if ok && now().Sub(failed) < keysBackoff {
+		return
+	}
 	newest := last
 	add := func(msgs []zulipproto.Message) {
 		for _, m := range msgs {
@@ -323,12 +331,24 @@ func (c *Client) readBundles(ctx context.Context, ch *Channel, e uint32) {
 	// A failed read records nothing: the next read starts over from the
 	// same place, so no bundle is skipped. The page limit is a bound, not
 	// a failure.
-	if c.readKeyPages(ctx, ch, narrow, read, last, add) {
-		c.mu.Lock()
+	ok = c.readKeyPages(ctx, ch, narrow, read, last, add)
+	c.mu.Lock()
+	if ok {
 		c.keysRead[at] = max(c.keysRead[at], newest)
-		c.mu.Unlock()
+		delete(c.keysFail, at)
+	} else {
+		c.keysFail[at] = now()
 	}
+	c.mu.Unlock()
 }
+
+// keysBackoff is the time after a failed keys-topic read before the next
+// read of the same keys topic, so that a slow or failing server does not
+// get one read for each message that does not open.
+var keysBackoff = 30 * time.Second
+
+// now is the clock of the keys back-off, replaced in tests.
+var now = time.Now
 
 // readKeyPages reads up to keysPages pages of a keys topic, backward
 // from last or (read) forward after last, and gives each page to add.

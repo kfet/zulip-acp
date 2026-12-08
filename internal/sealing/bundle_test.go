@@ -3,6 +3,7 @@ package sealing
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/kfet/zulip-acp/internal/zulipproto"
 	"github.com/kfet/zulip-seal/envelope"
@@ -112,6 +113,7 @@ func TestKeysTopicReadAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.failTopic = ""
+	pastBackoff(t)
 	if m, err := c.GetMessage(ctx, first); err != nil || m.Content != "hi" {
 		t.Fatalf("%v %+v", err, m)
 	}
@@ -130,7 +132,20 @@ func TestKeysTopicFailedReadRecordsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.failTopic = ""
+	// In the back-off: no read, so the message stays closed.
+	if _, err := c.GetMessage(ctx, id); !errors.Is(err, ErrUnsealed) {
+		t.Fatal("read in the back-off", err)
+	}
+	pastBackoff(t)
 	if m, err := c.GetMessage(ctx, id); err != nil || m.Content != "hi" {
 		t.Fatalf("%v %+v", err, m)
 	}
+}
+
+// pastBackoff moves the clock of the keys back-off past its end.
+func pastBackoff(t *testing.T) {
+	t.Helper()
+	old := now
+	now = func() time.Time { return old().Add(keysBackoff + time.Second) }
+	t.Cleanup(func() { now = old })
 }

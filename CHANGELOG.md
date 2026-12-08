@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Sealed channels: the relay no longer tries the topic status mark (a move of the whole topic, which a sealed channel refuses), so it no longer logs an error at each new conversation.
+- Sealed channels: files left in the outbox are not sent, as before, but now the relay logs the refusal (channel id and a count only) and adds a notice to the answer. In strict mode the system prompt tells the agent that files are off, so that it does not promise an attachment.
+- Strict mode: with the default archive channel (not sealed), the start log now says that topic archiving is off, and archiving is off. Before, it said that archiving was on, and each archive was refused at run time.
+- Sealed channels: after a failed read of a keys topic, the relay waits 30 s before it reads that keys topic again, so that a slow server does not get one read for each message that does not open.
+
 ## [0.90.0] - 2026-12-07
 
 ### Changed
