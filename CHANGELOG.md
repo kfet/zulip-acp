@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.86.1] - 2026-12-07
+
 ### Fixed
 
 - deps: acp-kit v0.54.0 → v0.54.2. An agent notice during a turn (for example a provider retry) now shows in the live status line; before, the turn wrapper dropped it. Concurrent conversation-dir creation no longer fails with "file exists".
@@ -2669,7 +2671,8 @@ file; `ambient_channels`, which had only ever existed in an unpushed local
   round-trips and event-queue semantics. Excluded from the coverage gate.
 - `docs/zulip-acp-design.md` and `docs/zulip-protocol-reference.md`.
 
-[Unreleased]: https://github.com/kfet/zulip-acp/compare/v0.86.0...HEAD
+[Unreleased]: https://github.com/kfet/zulip-acp/compare/v0.86.1...HEAD
+[0.86.1]: https://github.com/kfet/zulip-acp/compare/v0.86.0...v0.86.1
 [0.86.0]: https://github.com/kfet/zulip-acp/compare/v0.85.0...v0.86.0
 [0.85.0]: https://github.com/kfet/zulip-acp/compare/v0.84.19...v0.85.0
 [0.84.19]: https://github.com/kfet/zulip-acp/compare/v0.84.18...v0.84.19
