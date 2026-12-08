@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.91.0] - 2026-12-08
+
 ### Added
 
 - `converge.sh` installs the build throttle on every host: `agents.slice`, a high-weight drop-in for the relay unit, and a `make` wrapper (`scripts/throttle/`, with a macOS variant). Parallel agent builds can no longer starve the relay.
