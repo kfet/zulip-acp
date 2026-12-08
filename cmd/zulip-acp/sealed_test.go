@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/kfet/zulip-acp/internal/config"
+	"github.com/kfet/zulip-acp/internal/handler"
+	"github.com/kfet/zulip-acp/internal/sealing"
 	"github.com/kfet/zulip-acp/internal/zulipproto"
 	"github.com/kfet/zulip-seal/keyfile"
 )
@@ -31,7 +34,7 @@ func TestOpenSealed(t *testing.T) {
 	logf := func(f string, a ...any) { logs = append(logs, f) }
 	inner := &zulipproto.Client{}
 
-	c, release, err := openSealed(nil, inner, 1, logf)
+	c, release, err := openSealed(nil, inner, 1, false, logf)
 	if err != nil || c != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +44,7 @@ func TestOpenSealed(t *testing.T) {
 	key := writeKey(t, dir, 0o600)
 	r := config.ResolvedSealed{StreamID: 7, KeyFile: key, TopicCache: filepath.Join(dir, "s", "7.topics"), DonePath: filepath.Join(dir, "s", "7.done"),
 		Declassify: &config.ResolvedDeclassify{StreamID: 8, Topic: "out", Emoji: "outbox_tray", OwnerIDs: []int64{1}}}
-	c, release, err = openSealed([]config.ResolvedSealed{r}, inner, 1, logf)
+	c, release, err = openSealed([]config.ResolvedSealed{r}, inner, 1, false, logf)
 	if err != nil || !c.Sealed(7) || c.Sealed(8) {
 		t.Fatal(err)
 	}
@@ -54,7 +57,7 @@ func TestOpenSealed(t *testing.T) {
 		t.Helper()
 		x := r
 		mod(&x)
-		if _, _, err := openSealed([]config.ResolvedSealed{x}, inner, 1, logf); err == nil {
+		if _, _, err := openSealed([]config.ResolvedSealed{x}, inner, 1, false, logf); err == nil {
 			t.Fatal("want error")
 		}
 	}
@@ -72,7 +75,7 @@ func TestOpenSealed(t *testing.T) {
 		os.WriteFile(x.TopicCache, []byte("zs1.x"), 0o600)
 	})
 	// Two entries for one channel: sealing.New refuses.
-	if _, _, err := openSealed([]config.ResolvedSealed{r, r}, inner, 1, logf); err == nil {
+	if _, _, err := openSealed([]config.ResolvedSealed{r, r}, inner, 1, false, logf); err == nil {
 		t.Fatal("duplicate")
 	}
 }
@@ -101,5 +104,35 @@ func TestKeyAllocFallsBack(t *testing.T) {
 			t.Fatal(len(b))
 		}
 		free()
+	}
+}
+
+func TestOpenSealedStrict(t *testing.T) {
+	dir := t.TempDir()
+	r := config.ResolvedSealed{StreamID: 7, KeyFile: writeKey(t, dir, 0o600), TopicCache: filepath.Join(dir, "t"), DonePath: filepath.Join(dir, "d")}
+	c, release, err := openSealed([]config.ResolvedSealed{r}, &zulipproto.Client{}, 1, true, func(string, ...any) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err := c.SendDirectMessage(context.Background(), []int64{2}, "x"); !errors.Is(err, sealing.ErrStrict) {
+		t.Fatal(err)
+	}
+}
+
+func TestSealTargets(t *testing.T) {
+	got := sealTargets([]config.ResolvedView{{Key: "view:a", StreamID: 3}}, []config.ResolvedNotify{{Key: "notify:b", StreamID: 4}}, map[int64]handler.Route{2: {To: 5}}, 6)
+	if len(got) != 4 || got["view:a"] != 3 || got["notify:b"] != 4 || got["routes (from channel 2)"] != 5 || got["archive_channel"] != 6 {
+		t.Fatal(got)
+	}
+	if got := sealTargets(nil, nil, nil, 0); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestExplicitArchive(t *testing.T) {
+	name := "arch"
+	if explicitArchive(&config.Config{}, 9) != 0 || explicitArchive(&config.Config{ArchiveChannel: &name}, 9) != 9 {
+		t.Fatal("explicitArchive")
 	}
 }

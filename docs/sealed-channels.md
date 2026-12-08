@@ -57,6 +57,51 @@ channel, the relay posts ONE plaintext copy of it, as
 - The relay logs each copy (message id, channel ids, user id), never the
   content.
 
+## Strict mode (`seal.required`)
+
+Strict mode makes sure that no config can open a plaintext path:
+
+```json
+{ "seal": { "required": true } }
+```
+
+- **Start.** The relay does not start unless every channel in `channels`
+  is in `sealed_channels` and its key loads, `dms` is false, `channels`
+  has no `"*"`, and every view and notify entry, route destination and
+  named `archive_channel` is a sealed channel. A `declassify` block stops the relay too, unless
+  `"allow_declassify": true` is set.
+- **Run time.** The relay refuses, and logs without content (only ids),
+  every call that would reach an unsealed target: a post, edit, topic
+  move, topic delete, typing notice or reaction outside a sealed
+  channel, every direct message (owner notices and update offers
+  included), and every upload. The large-file upload paths are off.
+- A key that does not load stops the relay, in strict mode and out of it.
+
+## Leak paths
+
+What can put plaintext on the Zulip server, and what closes it:
+
+| Path | Normal sealed channel | Strict mode |
+|---|---|---|
+| Posts, edits, topic names in the channel | sealed | sealed |
+| Typing notice | topic token | topic token; refused elsewhere |
+| Widgets, polls | not sent | not sent |
+| Files (uploads) | refused for the channel | refused everywhere |
+| Topic moves (rename, resolve, archive, routes) | refused | refused |
+| Branch to another channel; `!inbox`, views, notices in another channel | sealed topics are left out | start check: all targets sealed |
+| Direct messages (conversations, owner notices, update offers) | plaintext | refused |
+| Other unsealed channels | plaintext | start check + refused |
+| Reactions | plain emoji, no text | plain emoji; refused outside sealed channels |
+| Declassify | on when configured | off unless `allow_declassify` |
+| Content that does not open | dropped | dropped |
+
+What the relay cannot close: the agent itself. An agent with a shell or
+network tools can send what it reads anywhere. Give the agent of a
+sealed relay only the tools you trust it with. The relay's own disk
+(journal, session state, logs of ids) and the MCP Apps host (loopback
+HTTP, when `mcp_apps.public_url` is set) hold plaintext on the trusted
+host; neither reaches the Zulip server.
+
 ## Set up
 
 1. **Key.** Use the key file of the edge: the edge holds one key file for

@@ -468,6 +468,7 @@ omitted only when `"dms": true` makes it a DM-only relay).
 | `notify` | `[]` | `{at, on_enter, sources}`: a short message at `"channel/topic"` while a topic is in an `on_enter` state |
 | `lifecycle` | `[]` | `{when: {states, idle}, action: "archive", prefix_source, sources}`: archive an idle topic by itself. See [Routes, views and notify](#routes-views-and-notify) |
 | `sealed_channels` | `[]` | channels the server stores only as ciphertext (zlite-relay format), with an optional owner-reaction `declassify`. See [Sealed channels](#sealed-channels-sealed_channels) |
+| `seal` | off | `required: true` is strict mode: the relay starts only when every channel it serves is sealed, DMs are off and `channels` has no `*`; at run time it refuses every DM, upload and post to an unsealed target. `allow_declassify: true` permits `declassify`. See [Sealed channels](#sealed-channels-sealed_channels) |
 | `dms` | `false` | serve direct messages (1:1 and group). Not gated by `channels` |
 | `allowed_user_ids` | everyone | restrict who the relay answers, in channels and DMs alike |
 | `update_owner_ids` | none | user ids that may run `!update`, approve auto-updates and confirm a delete. With none, those controls are off |

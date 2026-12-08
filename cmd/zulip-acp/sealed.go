@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/kfet/zulip-acp/internal/config"
+	"github.com/kfet/zulip-acp/internal/handler"
 	"github.com/kfet/zulip-acp/internal/sealing"
 	"github.com/kfet/zulip-seal/keyfile"
 	"github.com/kfet/zulip-seal/secmem"
@@ -38,7 +39,7 @@ func keyAlloc(logf func(string, ...any)) keyfile.Alloc {
 // openSealed loads the key and the topic cache of every sealed channel
 // and returns the sealed client over inner. It returns nil when no
 // channel is sealed. release frees the keys.
-func openSealed(chans []config.ResolvedSealed, inner sealing.Inner, self int64, logf func(string, ...any)) (c *sealing.Client, release func(), err error) {
+func openSealed(chans []config.ResolvedSealed, inner sealing.Inner, self int64, strict bool, logf func(string, ...any)) (c *sealing.Client, release func(), err error) {
 	var frees []func()
 	all := func() {
 		for _, f := range frees {
@@ -81,9 +82,39 @@ func openSealed(chans []config.ResolvedSealed, inner sealing.Inner, self int64, 
 		logf("zulip-acp: channel %d is SEALED (key epoch %d)", r.StreamID, ring.Current())
 		out = append(out, ch)
 	}
-	c, err = sealing.New(sealing.Config{Inner: inner, Self: self, Channels: out, Logf: logf})
+	c, err = sealing.New(sealing.Config{Inner: inner, Self: self, Strict: strict, Channels: out, Logf: logf})
 	if err != nil {
 		return nil, nil, err
 	}
 	return c, all, nil
+}
+
+// sealTargets lists the channels that the relay posts or moves to — view
+// and notify entries, route destinations and a configured archive
+// channel (archiveID 0: none) — for the strict-mode start check.
+func sealTargets(views []config.ResolvedView, notifies []config.ResolvedNotify, routes map[int64]handler.Route, archiveID int64) map[string]int64 {
+	out := map[string]int64{}
+	for from, r := range routes {
+		out[fmt.Sprintf("routes (from channel %d)", from)] = r.To
+	}
+	if archiveID != 0 {
+		out["archive_channel"] = archiveID
+	}
+	for _, v := range views {
+		out[v.Key] = v.StreamID
+	}
+	for _, n := range notifies {
+		out[n.Key] = n.StreamID
+	}
+	return out
+}
+
+// explicitArchive is archiveID when the operator named an archive
+// channel. The built-in default is a convenience: in strict mode its
+// moves are refused at run time, so it need not stop the start.
+func explicitArchive(cfg *config.Config, archiveID int64) int64 {
+	if cfg.ArchiveChannel == nil {
+		return 0
+	}
+	return archiveID
 }

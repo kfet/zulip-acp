@@ -60,3 +60,47 @@ func TestResolveSealed(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateSealRequired(t *testing.T) {
+	sc := []SealedChannel{{Channel: "7", KeyFile: "k"}}
+	dc := []SealedChannel{{Channel: "7", KeyFile: "k", Declassify: &Declassify{Channel: "n", Topic: "t", OwnerIDs: []int64{1}}}}
+	req := &SealPolicy{Required: true}
+	for i, c := range []*Config{
+		{Seal: req},
+		{Seal: req, SealedChannels: sc, DMs: true},
+		{Seal: req, SealedChannels: sc, Channels: []string{ChannelSentinel}},
+		{Seal: req, SealedChannels: dc, Channels: []string{"7"}},
+	} {
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "seal") {
+			t.Errorf("case %d: %v", i, err)
+		}
+	}
+	for i, c := range []*Config{
+		{Seal: req, SealedChannels: sc, Channels: []string{"7"}},
+		{Seal: &SealPolicy{Required: true, AllowDeclassify: true}, SealedChannels: dc, Channels: []string{"7"}},
+		{Seal: &SealPolicy{}, DMs: true, Channels: []string{ChannelSentinel}},
+		{DMs: true},
+	} {
+		if err := c.Validate(); err != nil {
+			t.Errorf("ok case %d: %v", i, err)
+		}
+	}
+}
+
+func TestCheckSealRequired(t *testing.T) {
+	sealed := []ResolvedSealed{{StreamID: 7}}
+	off := &Config{}
+	if err := off.CheckSealRequired(map[int64]string{8: "x"}, nil, map[string]int64{"v": 9}); err != nil {
+		t.Fatal(err)
+	}
+	c := &Config{Seal: &SealPolicy{Required: true}}
+	if err := c.CheckSealRequired(map[int64]string{7: "work"}, sealed, map[string]int64{"views[0]": 7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckSealRequired(map[int64]string{7: "work", 8: "home"}, sealed, nil); err == nil || !strings.Contains(err.Error(), "home") {
+		t.Fatal(err)
+	}
+	if err := c.CheckSealRequired(map[int64]string{7: "work"}, sealed, map[string]int64{"notify[0]": 8}); err == nil || !strings.Contains(err.Error(), "notify[0]") {
+		t.Fatal(err)
+	}
+}

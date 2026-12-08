@@ -295,7 +295,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
-	sealedClient, releaseKeys, err := openSealed(sealedChans, zc, me.UserID, log.Printf)
+	sealedClient, releaseKeys, err := openSealed(sealedChans, zc, me.UserID, cfg.SealRequired(), log.Printf)
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
@@ -452,6 +452,11 @@ func main() {
 	// relay cannot perform.
 	archiveID, archiveName, archiveLimit := resolveArchive(ctx, cfg, zc, streams, served, me)
 	views, notifies := resolveViews(cfg, streams, served)
+	// Strict mode: refuse to start unless every channel served and
+	// every channel posted to is sealed.
+	if err := cfg.CheckSealRequired(explicit, sealedChans, sealTargets(views, notifies, routes, explicitArchive(cfg, archiveID))); err != nil {
+		log.Fatalf("config: %v", err)
+	}
 	lifecycle := resolveLifecycle(cfg, streams, archiveID, archiveLimit)
 	degraded := cfg.Degraded()
 	logDegraded(degraded, log.Printf)
@@ -659,6 +664,8 @@ func main() {
 			log.Printf("zulip-acp: WARN upload-target probe: %v", perr)
 		}
 		switch {
+		case cfg.SealRequired():
+			// A file is never sealed: no upload path at all.
 		case zliteUploads:
 			uploadVia = "zlite"
 		case cfg.FilesEnabled():
@@ -705,7 +712,7 @@ func main() {
 
 	selfBin, _ := os.Executable()
 	au, err := newAutoUpdater(cfg, autoUpdateDeps{
-		zc: zc, botID: me.UserID, version: version,
+		zc: poster, botID: me.UserID, version: version,
 		relayBin: strings.TrimSuffix(selfBin, " (deleted)"), agentBin: agentBin,
 		agentVersion: func() string { return agent.AgentInfo().Version },
 		upd:          upd,
@@ -827,10 +834,10 @@ func main() {
 	}
 	refusedReload.Store(&notify)
 	if cfgFallback != nil {
-		reportFallback(ctx, zc.SendDirectMessage, cfg.UpdateOwnerIDs, fallbackNotice(*configPath, cfgFallback), log.Printf)
+		reportFallback(ctx, poster.SendDirectMessage, cfg.UpdateOwnerIDs, fallbackNotice(*configPath, cfgFallback), log.Printf)
 	}
 	if len(degraded) > 0 {
-		dmOwners(ctx, zc.SendDirectMessage, cfg.UpdateOwnerIDs, degradedNotice(*configPath, degraded), log.Printf)
+		dmOwners(ctx, poster.SendDirectMessage, cfg.UpdateOwnerIDs, degradedNotice(*configPath, degraded), log.Printf)
 	}
 	var appServer *http.Server
 	if apps != nil {
@@ -877,7 +884,7 @@ func main() {
 		fs, err := fileshare.New(fileshare.Config{
 			PublicURL: cfg.Files.PublicURL,
 			Store: func(ctx context.Context, name, mimeType string, data []byte) (string, error) {
-				return zc.Upload(ctx, name, zulipproto.ContentType(name, data), bytes.NewReader(data))
+				return poster.Upload(ctx, name, zulipproto.ContentType(name, data), bytes.NewReader(data))
 			},
 			Logf: log.Printf,
 		})

@@ -144,3 +144,68 @@ func (c *Config) ResolveSealed(available []zulipproto.Stream) ([]ResolvedSealed,
 	}
 	return out, nil
 }
+
+// SealPolicy is the global sealing policy.
+type SealPolicy struct {
+	// Required is strict mode. The relay does not start unless every
+	// channel it serves is sealed with a key that loads, DMs are off
+	// and `channels` names its channels (no "*"). At run time it
+	// refuses, and logs without content, every call that would reach
+	// an unsealed target: a DM, an unsealed channel, an upload.
+	Required bool `json:"required,omitempty"`
+	// AllowDeclassify permits the `declassify` blocks of
+	// sealed_channels in strict mode, the only plaintext path. Off by
+	// default: with it off, a declassify block stops the relay.
+	AllowDeclassify bool `json:"allow_declassify,omitempty"`
+}
+
+// SealRequired reports whether strict mode is on.
+func (c *Config) SealRequired() bool { return c.Seal != nil && c.Seal.Required }
+
+// validateSealRequired is the static half of strict mode; the channel
+// half needs the server and is CheckSealRequired.
+func (c *Config) validateSealRequired() error {
+	if !c.SealRequired() {
+		return nil
+	}
+	switch {
+	case len(c.SealedChannels) == 0:
+		return fmt.Errorf("seal.required needs at least one entry in sealed_channels")
+	case c.DMs:
+		return fmt.Errorf("seal.required: dms must be false, a direct message cannot be sealed")
+	case c.FollowsSubscriptions():
+		return fmt.Errorf("seal.required: channels must name its channels, not %q: a new subscription would be served unsealed", ChannelSentinel)
+	}
+	if !c.Seal.AllowDeclassify {
+		for i, s := range c.SealedChannels {
+			if s.Declassify != nil {
+				return fmt.Errorf("sealed_channels[%d].declassify: seal.required forbids declassify unless seal.allow_declassify is true", i)
+			}
+		}
+	}
+	return nil
+}
+
+// CheckSealRequired is the start check of strict mode: every served
+// channel and every target the relay posts to (views, notices) must be
+// sealed. targets maps a config field to its channel id.
+func (c *Config) CheckSealRequired(served map[int64]string, sealed []ResolvedSealed, targets map[string]int64) error {
+	if !c.SealRequired() {
+		return nil
+	}
+	is := map[int64]bool{}
+	for _, s := range sealed {
+		is[s.StreamID] = true
+	}
+	for id, name := range served {
+		if !is[id] {
+			return fmt.Errorf("seal.required: channel %q (%d) is served but not in sealed_channels", name, id)
+		}
+	}
+	for field, id := range targets {
+		if !is[id] {
+			return fmt.Errorf("seal.required: %s posts to channel %d, which is not sealed", field, id)
+		}
+	}
+	return nil
+}

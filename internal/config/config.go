@@ -337,6 +337,10 @@ type Config struct {
 	// opens it for clients). Content that does not open is dropped.
 	// Each channel must also be served. See docs/sealed-channels.md.
 	SealedChannels []SealedChannel `json:"sealed_channels,omitempty"`
+	// Seal is the global sealing policy: `required` is strict mode,
+	// where nothing leaves the relay unsealed except an explicitly
+	// allowed declassify. See docs/sealed-channels.md.
+	Seal *SealPolicy `json:"seal,omitempty"`
 
 	// DMs enables direct-message conversations: 1:1 and group DMs with
 	// the bot. Default FALSE — serving DMs is an explicit decision.
@@ -913,6 +917,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateSealed(); err != nil {
+		return err
+	}
+	if err := c.validateSealRequired(); err != nil {
 		return err
 	}
 	if _, err := autoupdate.ParseMode(c.AutoUpdate); err != nil {

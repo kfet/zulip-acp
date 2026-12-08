@@ -38,6 +38,9 @@ var (
 	// ErrUnsealed means a message in a sealed channel did not open:
 	// wrong key, unknown epoch, plaintext, or tampering.
 	ErrUnsealed = errors.New("sealing: message in a sealed channel does not open")
+	// ErrStrict means strict mode refused a call that would reach an
+	// unsealed target: a DM, an unsealed channel, or an upload.
+	ErrStrict = errors.New("sealing: strict mode: refused, the target is not sealed")
 	// ErrRefused means the operation would put plaintext on the
 	// server, or cannot be done without the sender's key binding.
 	ErrRefused = errors.New("sealing: not possible in a sealed channel")
@@ -101,6 +104,11 @@ type Config struct {
 	// its own messages bind.
 	Self     int64
 	Channels []Channel
+	// Strict refuses every call that would put anything on the server
+	// outside a sealed channel: a send, edit, move, reaction or typing
+	// notice to an unsealed channel or a DM, a topic delete there, and
+	// every upload. Declassify is the only exception.
+	Strict bool
 	// Logf receives operational messages. It never receives content or
 	// topic names.
 	Logf func(format string, args ...any)
@@ -123,9 +131,10 @@ const metaCap = 1024
 // use.
 type Client struct {
 	Inner
-	self  int64
-	chans map[int64]*Channel
-	logf  func(format string, args ...any)
+	self   int64
+	strict bool
+	chans  map[int64]*Channel
+	logf   func(format string, args ...any)
 
 	mu    sync.Mutex
 	msgs  map[int64]meta
@@ -138,7 +147,7 @@ func New(cfg Config) (*Client, error) {
 	if cfg.Inner == nil {
 		return nil, errors.New("sealing: no client")
 	}
-	c := &Client{Inner: cfg.Inner, self: cfg.Self, chans: map[int64]*Channel{}, logf: cfg.Logf, msgs: map[int64]meta{}}
+	c := &Client{Inner: cfg.Inner, self: cfg.Self, strict: cfg.Strict, chans: map[int64]*Channel{}, logf: cfg.Logf, msgs: map[int64]meta{}}
 	if c.logf == nil {
 		c.logf = func(string, ...any) {}
 	}
@@ -164,6 +173,16 @@ func New(cfg Config) (*Client, error) {
 		}
 	}
 	return c, nil
+}
+
+// gate refuses in strict mode. It logs what was refused and the ids
+// involved, never content.
+func (c *Client) gate(what string, id int64) error {
+	if !c.strict {
+		return nil
+	}
+	c.logf("sealing: STRICT refused %s (id %d): target is not sealed", what, id)
+	return ErrStrict
 }
 
 // Sealed reports whether streamID is a sealed channel.
@@ -279,6 +298,9 @@ func (c *Client) SendMessage(ctx context.Context, streamID int64, topic, content
 func (c *Client) SendMessageWidget(ctx context.Context, streamID int64, topic, content, widget string) (int64, error) {
 	ch, ok := c.chans[streamID]
 	if !ok {
+		if err := c.gate("send to channel", streamID); err != nil {
+			return 0, err
+		}
 		id, err := c.Inner.SendMessageWidget(ctx, streamID, topic, content, widget)
 		if err == nil {
 			c.remember(id, meta{streamID: streamID, sender: c.self})
@@ -336,6 +358,9 @@ func (c *Client) SendDirectMessage(ctx context.Context, userIDs []int64, content
 
 // SendDirectMessageWidget is SendDirectMessage with a widget.
 func (c *Client) SendDirectMessageWidget(ctx context.Context, userIDs []int64, content, widget string) (int64, error) {
+	if err := c.gate("direct message", 0); err != nil {
+		return 0, err
+	}
 	id, err := c.Inner.SendDirectMessageWidget(ctx, userIDs, content, widget)
 	if err == nil {
 		c.remember(id, meta{sender: c.self})
@@ -350,6 +375,9 @@ func (c *Client) EditMessage(ctx context.Context, id int64, content string) erro
 		return err
 	}
 	if !sealed {
+		if err := c.gate("edit of message", id); err != nil {
+			return err
+		}
 		return c.Inner.EditMessage(ctx, id, content)
 	}
 	if m.sender != c.self {
@@ -377,6 +405,9 @@ func (c *Client) MoveMessage(ctx context.Context, id int64, topic, propagateMode
 		return err
 	}
 	if !sealed {
+		if err := c.gate("topic move of message", id); err != nil {
+			return err
+		}
 		return c.Inner.MoveMessage(ctx, id, topic, propagateMode)
 	}
 	if propagateMode != "change_one" || m.sender != c.self {
@@ -405,6 +436,9 @@ func (c *Client) MoveMessageToChannel(ctx context.Context, id, streamID int64, t
 		}
 		return fmt.Errorf("%w: move out of a sealed channel", ErrRefused)
 	}
+	if err := c.gate("channel move of message", id); err != nil {
+		return err
+	}
 	return c.Inner.MoveMessageToChannel(ctx, id, streamID, topic, propagateMode)
 }
 
@@ -422,6 +456,9 @@ func (c *Client) DeleteTopic(ctx context.Context, streamID int64, topic string) 
 func (c *Client) deleteTopic(ctx context.Context, d TopicDeleter, streamID int64, topic string) error {
 	ch, ok := c.chans[streamID]
 	if !ok {
+		if err := c.gate("topic delete in channel", streamID); err != nil {
+			return err
+		}
 		return d.DeleteTopic(ctx, streamID, topic)
 	}
 	for _, e := range ch.Ring.Epochs() {
@@ -569,10 +606,51 @@ func (c *Client) Topics(ctx context.Context, streamID int64) ([]string, error) {
 
 // SetTyping sends the token in place of a sealed topic name.
 func (c *Client) SetTyping(ctx context.Context, op string, streamID int64, topic string, userIDs []int64) error {
-	if ch, ok := c.chans[streamID]; ok {
-		topic = c.token(ch, topic)
+	ch, ok := c.chans[streamID]
+	if !ok {
+		if err := c.gate("typing notice in channel", streamID); err != nil {
+			return err
+		}
+		return c.Inner.SetTyping(ctx, op, streamID, topic, userIDs)
 	}
-	return c.Inner.SetTyping(ctx, op, streamID, topic, userIDs)
+	return c.Inner.SetTyping(ctx, op, streamID, c.token(ch, topic), userIDs)
+}
+
+// Upload is refused in strict mode: a file is never sealed.
+func (c *Client) Upload(ctx context.Context, filename, contentType string, r io.Reader) (string, error) {
+	if err := c.gate("upload", 0); err != nil {
+		return "", err
+	}
+	return c.Inner.Upload(ctx, filename, contentType, r)
+}
+
+// AddReaction is refused in strict mode on a message outside a sealed
+// channel.
+func (c *Client) AddReaction(ctx context.Context, messageID int64, emoji string) error {
+	if err := c.gateMessage(ctx, "reaction on message", messageID); err != nil {
+		return err
+	}
+	return c.Inner.AddReaction(ctx, messageID, emoji)
+}
+
+// RemoveReaction is AddReaction's twin.
+func (c *Client) RemoveReaction(ctx context.Context, messageID int64, emoji string) error {
+	if err := c.gateMessage(ctx, "reaction on message", messageID); err != nil {
+		return err
+	}
+	return c.Inner.RemoveReaction(ctx, messageID, emoji)
+}
+
+// gateMessage is gate for a call on an existing message: it passes when
+// the message is in a sealed channel.
+func (c *Client) gateMessage(ctx context.Context, what string, id int64) error {
+	if !c.strict {
+		return nil
+	}
+	if _, sealed, err := c.lookup(ctx, id); err != nil || !sealed {
+		return c.gate(what, id)
+	}
+	return nil
 }
 
 // OpenEvent opens the content and topics of a message or
