@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- deps: acp-kit v0.54.0 → v0.54.2. An agent notice during a turn (for example a provider retry) now shows in the live status line; before, the turn wrapper dropped it. Concurrent conversation-dir creation no longer fails with "file exists".
+
 ## [0.86.0] - 2026-12-07
 
 ### Added

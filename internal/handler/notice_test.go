@@ -93,3 +93,25 @@ func TestStreamingSink_StableSessionNotice(t *testing.T) {
 		t.Fatalf("frame = %q", frame)
 	}
 }
+
+// TestNoticeRouter_ThroughTurnLiveness: convo.Manager wraps the relay's
+// sink in client.TurnLiveness for each turn. Before acp-kit v0.54.1 that
+// wrapper hid NoticeSink, so every notice during a turn was dropped. A
+// notice must pass the wrapper and show in the spinner frame.
+func TestNoticeRouter_ThroughTurnLiveness(t *testing.T) {
+	sink := newStreamingSink(nil, false)
+	r := &noticeRouter{next: &countingSink{}, sink: sink}
+	l, ctx, cancel := client.StartTurnLiveness(context.Background(), client.TurnLivenessConfig{})
+	defer cancel()
+	ns, ok := l.Wrap(r).(client.NoticeSink)
+	if !ok {
+		t.Fatal("TurnLiveness.Wrap hid the relay's NoticeSink")
+	}
+	if err := ns.OnNotice(ctx, client.Notice{Text: "⏳ retrying in 30s"}); err != nil {
+		t.Fatalf("OnNotice: %v", err)
+	}
+	frame := statusline.Spinner(sink.Status(), "⠋", sink.Notice())
+	if !strings.Contains(frame, "⏳ retrying in 30s") {
+		t.Fatalf("frame = %q", frame)
+	}
+}
