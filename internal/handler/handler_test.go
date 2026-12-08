@@ -987,7 +987,7 @@ func (a *fakeAgent) Prompt(ctx context.Context, _ acp.SessionId, blocks []acp.Co
 
 func chunkNotification(text string, meta map[string]any) acp.SessionNotification {
 	return acp.SessionNotification{
-		Meta: meta,
+		Meta: testMeta(meta),
 		Update: acp.SessionUpdate{
 			AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{Content: acp.TextBlock(text)},
 		},
@@ -996,7 +996,7 @@ func chunkNotification(text string, meta map[string]any) acp.SessionNotification
 
 func thoughtNotification(text string, meta map[string]any) acp.SessionNotification {
 	return acp.SessionNotification{
-		Meta: meta,
+		Meta: testMeta(meta),
 		Update: acp.SessionUpdate{
 			AgentThoughtChunk: &acp.SessionUpdateAgentThoughtChunk{Content: acp.TextBlock(text)},
 		},
@@ -2450,7 +2450,7 @@ func TestSinkRendering(t *testing.T) {
 
 	// Status _meta arrives first and is cached for the final footer.
 	if err := sink.OnUpdate(ctx, acp.SessionNotification{
-		Meta: map[string]any{statusline.ExtensionID: map[string]any{"mood": "steady", "plan": "1/3"}},
+		Meta: testMeta(map[string]any{statusline.ExtensionID: map[string]any{"mood": "steady", "plan": "1/3"}}),
 	}); err != nil {
 		t.Fatalf("OnUpdate: %v", err)
 	}
@@ -2592,7 +2592,7 @@ func TestSinkMetaTickDoesNotSplitAThought(t *testing.T) {
 		t.Fatalf("OnUpdate: %v", err)
 	}
 	if err := sink.OnUpdate(ctx, acp.SessionNotification{
-		Meta: map[string]any{statusline.ExtensionID: map[string]any{"mood": "steady"}},
+		Meta: testMeta(map[string]any{statusline.ExtensionID: map[string]any{"mood": "steady"}}),
 	}); err != nil {
 		t.Fatalf("OnUpdate: %v", err)
 	}
@@ -2647,7 +2647,7 @@ func TestSinkFooterUsesLatestSnapshot(t *testing.T) {
 	}
 	// The agent publishes its status only once it is under way.
 	if err := sink.OnUpdate(ctx, acp.SessionNotification{
-		Meta: map[string]any{statusline.ExtensionID: map[string]any{"mood": "steady", "plan": "2/5"}},
+		Meta: testMeta(map[string]any{statusline.ExtensionID: map[string]any{"mood": "steady", "plan": "2/5"}}),
 	}); err != nil {
 		t.Fatalf("OnUpdate: %v", err)
 	}

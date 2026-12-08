@@ -51,22 +51,22 @@ type toolMeta struct {
 // parseCall reads a tool call out of u. ok is false when u is not a tool
 // call or carries no dev.fir.mcp/v1 data.
 func parseCall(u acp.SessionUpdate) (c call, ok bool) {
-	var meta map[string]any
+	var meta acp.Meta
 	switch {
 	case u.ToolCall != nil:
 		t := u.ToolCall
 		meta, c.id, c.title = t.Meta, string(t.ToolCallId), t.Title
-		c.input = rawJSON(t.RawInput)
+		c.input = present(t.RawInput)
 	case u.ToolCallUpdate != nil:
 		t := u.ToolCallUpdate
-		meta, c.id = t.Meta, string(t.ToolCallId)
-		if t.Title != nil {
-			c.title = *t.Title
+		meta, _ = t.Meta.Value()
+		c.id = string(t.ToolCallId)
+		c.title, _ = t.Title.Value()
+		if st, ok := t.Status.Value(); ok {
+			c.status = string(st)
 		}
-		if t.Status != nil {
-			c.status = string(*t.Status)
-		}
-		c.input = rawJSON(t.RawInput)
+		raw, _ := t.RawInput.Value()
+		c.input = present(raw)
 	default:
 		return c, false
 	}
@@ -75,13 +75,14 @@ func parseCall(u acp.SessionUpdate) (c call, ok bool) {
 		return c, false
 	}
 	var fm firMeta
-	if json.Unmarshal(rawJSON(m), &fm) != nil {
+	if json.Unmarshal(m, &fm) != nil {
 		return c, false
 	}
 	c.server, c.tool = fm.Server, fm.Tool
 	c.uri, c.vis = fm.ToolMeta.UI.ResourceURI, fm.ToolMeta.UI.Visibility
 	if u.ToolCallUpdate != nil && c.status == string(acp.ToolCallStatusCompleted) {
-		c.result = buildResult(u.ToolCallUpdate.Content, fm)
+		content, _ := u.ToolCallUpdate.Content.Value()
+		c.result = buildResult(content, fm)
 	}
 	return c, true
 }
@@ -107,11 +108,17 @@ func buildResult(content []acp.ToolCallContent, fm firMeta) json.RawMessage {
 	return rawJSON(r)
 }
 
-// rawJSON marshals v; nil stays nil.
-func rawJSON(v any) json.RawMessage {
-	if v == nil {
+// present returns raw, or nil when raw is absent or JSON null. The SDK
+// keeps rawInput as the agent sent it, so it maps a JSON null to no input.
+func present(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
+	return raw
+}
+
+// rawJSON marshals v.
+func rawJSON(v any) json.RawMessage {
 	return mustJSON(json.Marshal(v))
 }
 

@@ -1539,6 +1539,22 @@ func (h *Handler) run(ctx context.Context, conv journal.Conv, prompt string, add
 	return h.runOpts(ctx, conv, prompt, addressed, msgID, sched, false)
 }
 
+// loginNeeded is the login preflight. When the conversation has no live
+// session yet, it asks the agent (ACP auth/status, through the broker)
+// whether the user must sign in, and returns the login guidance if so.
+// It does not ask when a session is live, so it costs one round trip
+// per session creation, not one per message. An agent that cannot say
+// returns false, and the turn goes ahead as before.
+func (h *Handler) loginNeeded(ctx context.Context, key string) (string, bool) {
+	if h.cfg.Commands == nil {
+		return "", false
+	}
+	if _, _, live := h.cfg.Sessions.Live(key); live {
+		return "", false
+	}
+	return h.cfg.Commands.LoginNeeded(ctx)
+}
+
 // runOpts is run with one extra knob: typing raises the typing
 // indicator for the whole agent prompt, in every mode and on the
 // abstain path too. It is lowered when the prompt returns.
@@ -1612,6 +1628,16 @@ func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string,
 	// Outermost: notices bypass the chain entirely — see noticeRouter.
 	sinkFor = &noticeRouter{next: sinkFor, sink: sink}
 
+	if text, need := h.loginNeeded(lctx, conv.SessionKey()); need {
+		wcancel()
+		// An unaddressed or scheduled turn stays silent: nobody asked.
+		if !abstaining {
+			_ = split.Close(context.WithoutCancel(ctx), text)
+			h.trackTail(conv.ID, split)
+		}
+		h.clearTail(conv.ID)
+		return nil
+	}
 	sess, err = h.cfg.Sessions.GetOrCreate(lctx, conv.SessionKey(), sinkFor)
 	if err != nil {
 		wcancel()

@@ -461,11 +461,21 @@ func writeThoughtLine(out *strings.Builder, line string) {
 	}
 }
 
+// anyMeta widens an SDK _meta (raw JSON values) to the map that
+// statusline.ParseMeta reads; it decodes json.RawMessage values itself.
+func anyMeta(m acp.Meta) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
 // cacheMeta keeps the latest mood/plan warm. The status line is
 // rendered from this snapshot twice: live, by every spinner frame, and
 // finally by maybeAppendFooter at the end of the turn.
 func (s *streamingSink) cacheMeta(n acp.SessionNotification) {
-	if mood, plan, ok := statusline.ParseMeta(n.Meta); ok {
+	if mood, plan, ok := statusline.ParseMeta(anyMeta(n.Meta)); ok {
 		s.statusMu.Lock()
 		s.status.Mood = mood
 		s.status.Plan = plan

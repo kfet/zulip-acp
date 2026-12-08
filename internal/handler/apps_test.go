@@ -38,21 +38,30 @@ func (b lateBackend) Message(ctx context.Context, c, l, t string) error {
 	return (*b.h).Message(ctx, c, l, t)
 }
 
+// testMeta encodes m as an SDK _meta.
+func testMeta(m map[string]any) acp.Meta {
+	out, err := acp.NewMeta(m)
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
+
 func appToolCall(id string) acp.SessionUpdate {
 	return acp.SessionUpdate{ToolCall: &acp.SessionUpdateToolCall{
 		ToolCallId: acp.ToolCallId(id), Title: "mcp__ui__show",
-		Meta: map[string]any{mcpapps.MetaKey: map[string]any{
+		Meta: testMeta(map[string]any{mcpapps.MetaKey: map[string]any{
 			"server": "ui", "tool": "show",
 			"toolMeta": map[string]any{"ui": map[string]any{"resourceUri": "ui://demo/app.html"}},
-		}},
+		}}),
 	}}
 }
 
 func appToolDone(id string) acp.SessionUpdate {
 	st := acp.ToolCallStatusCompleted
 	return acp.SessionUpdate{ToolCallUpdate: &acp.SessionToolCallUpdate{
-		ToolCallId: acp.ToolCallId(id), Status: &st,
-		Meta: map[string]any{mcpapps.MetaKey: map[string]any{"server": "ui", "tool": "show"}},
+		ToolCallId: acp.ToolCallId(id), Status: acp.PatchSet(st),
+		Meta: acp.PatchSet(testMeta(map[string]any{mcpapps.MetaKey: map[string]any{"server": "ui", "tool": "show"}})),
 	}}
 }
 

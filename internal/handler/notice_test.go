@@ -2,10 +2,12 @@ package handler
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/kfet/acp-kit/client"
+	"github.com/kfet/zulip-acp/internal/statusline"
 )
 
 // countingSink records updates, standing in for the wrapped chain.
@@ -75,4 +77,19 @@ func TestStreamingSink_ImplementsNoticeSink(t *testing.T) {
 	var _ client.NoticeSink = (*streamingSink)(nil)
 	var _ client.NoticeSink = (*noticeRouter)(nil)
 	var _ client.SessionUpdateSink = (*noticeRouter)(nil)
+}
+
+// TestStreamingSink_StableSessionNotice: a stable ACP `notice` update
+// reaches the sink as Kind NoticeKindSession, title — description, and
+// the spinner shows it on one line like any other notice.
+func TestStreamingSink_StableSessionNotice(t *testing.T) {
+	s := newStreamingSink(nil, false)
+	_ = s.OnNotice(context.Background(), client.Notice{
+		Kind: client.NoticeKindSession, Level: "warning",
+		Text: "Context almost full — compaction runs on the next turn",
+	})
+	frame := statusline.Spinner(s.Status(), "⠋", s.Notice())
+	if !strings.Contains(frame, "Context almost full — compaction runs on the next turn") {
+		t.Fatalf("frame = %q", frame)
+	}
 }

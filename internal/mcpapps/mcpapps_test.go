@@ -90,16 +90,22 @@ func newApps(t *testing.T, tune func(*Config)) (*Apps, *fakeBackend, *clock) {
 	return a, b, clk
 }
 
-func meta(m map[string]any) map[string]any { return map[string]any{MetaKey: m} }
+func meta(m map[string]any) acp.Meta {
+	out, err := acp.NewMeta(map[string]any{MetaKey: m})
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
 
-func startUpdate(id string, m map[string]any) acp.SessionUpdate {
+func startUpdate(id string, m acp.Meta) acp.SessionUpdate {
 	return acp.SessionUpdate{ToolCall: &acp.SessionUpdateToolCall{
 		ToolCallId: acp.ToolCallId(id), Title: "mcp__ui__show", Meta: m,
-		RawInput: map[string]any{"n": 1},
+		RawInput: json.RawMessage(`{"n":1}`),
 	}}
 }
 
-func appMeta(vis ...string) map[string]any {
+func appMeta(vis ...string) acp.Meta {
 	ui := map[string]any{"resourceUri": "ui://demo/app.html"}
 	if vis != nil {
 		ui["visibility"] = vis
@@ -111,13 +117,13 @@ func doneUpdate(id string) acp.SessionUpdate {
 	st := acp.ToolCallStatusCompleted
 	title := "show"
 	return acp.SessionUpdate{ToolCallUpdate: &acp.SessionToolCallUpdate{
-		ToolCallId: acp.ToolCallId(id), Status: &st, Title: &title,
-		Content: []acp.ToolCallContent{
+		ToolCallId: acp.ToolCallId(id), Status: acp.PatchSet(st), Title: acp.PatchSet(title),
+		Content: acp.PatchSet([]acp.ToolCallContent{
 			acp.ToolContent(acp.TextBlock("result text")),
 			{Diff: &acp.ToolCallContentDiff{Path: "/x", NewText: "y"}},
-		},
-		Meta: meta(map[string]any{"server": "ui", "tool": "show",
-			"structuredContent": map[string]any{"v": 2}, "resultMeta": map[string]any{"k": "m"}}),
+		}),
+		Meta: acp.PatchSet(meta(map[string]any{"server": "ui", "tool": "show",
+			"structuredContent": map[string]any{"v": 2}, "resultMeta": map[string]any{"k": "m"}})),
 	}}
 }
 
@@ -166,7 +172,7 @@ func TestParseCall(t *testing.T) {
 	if _, ok := parseCall(startUpdate("x", nil)); ok {
 		t.Fatal("no meta parsed")
 	}
-	if _, ok := parseCall(startUpdate("x", map[string]any{MetaKey: "str"})); ok {
+	if _, ok := parseCall(startUpdate("x", acp.Meta{MetaKey: json.RawMessage(`"str"`)})); ok {
 		t.Fatal("bad meta parsed")
 	}
 	c, ok := parseCall(startUpdate("x", appMeta("app")))
@@ -179,13 +185,13 @@ func TestParseCall(t *testing.T) {
 		t.Fatalf("done: %+v %s", c, c.result)
 	}
 	// An update with no status, title or result fields.
-	c, ok = parseCall(acp.SessionUpdate{ToolCallUpdate: &acp.SessionToolCallUpdate{ToolCallId: "x", Meta: meta(map[string]any{})}})
+	c, ok = parseCall(acp.SessionUpdate{ToolCallUpdate: &acp.SessionToolCallUpdate{ToolCallId: "x", Meta: acp.PatchSet(meta(map[string]any{}))}})
 	if !ok || c.result != nil || c.status != "" {
 		t.Fatalf("bare update: %+v", c)
 	}
 	// A completed update with no structured content or result meta.
 	st := acp.ToolCallStatusCompleted
-	c, _ = parseCall(acp.SessionUpdate{ToolCallUpdate: &acp.SessionToolCallUpdate{ToolCallId: "x", Status: &st, Meta: meta(map[string]any{})}})
+	c, _ = parseCall(acp.SessionUpdate{ToolCallUpdate: &acp.SessionToolCallUpdate{ToolCallId: "x", Status: acp.PatchSet(st), Meta: acp.PatchSet(meta(map[string]any{}))}})
 	if string(c.result) != `{"content":[]}` {
 		t.Fatalf("plain result = %s", c.result)
 	}
@@ -661,5 +667,15 @@ func TestBridgeBoundsInflight(t *testing.T) {
 		if m := c.read(); m["error"] != nil {
 			t.Fatalf("reply %v", m)
 		}
+	}
+}
+
+// TestParseCallNullInput: the SDK keeps rawInput as sent, so a JSON
+// null input is no input, as it was before v0.20.0.
+func TestParseCallNullInput(t *testing.T) {
+	u := startUpdate("x", appMeta())
+	u.ToolCall.RawInput = json.RawMessage("null")
+	if c, ok := parseCall(u); !ok || c.input != nil {
+		t.Fatalf("call = %+v", c)
 	}
 }

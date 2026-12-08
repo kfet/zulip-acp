@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Login preflight: when a conversation has no live session, the relay asks the agent (ACP `auth/status`) whether the user must sign in. If so, it replies with the login guidance and does not create the session or send the prompt. It asks once per session creation, not per message. A turn that would abstain stays silent.
+- `!status` shows a "signed in" line when the agent reports its auth status (acp-kit v0.54.0).
+
+### Changed
+
+- acp-kit v0.54.0, acp-go-sdk v0.20.0: `_meta` is `acp.Meta`, tool-call update fields are `acp.Patch`. MCP Apps read the new types; a JSON `null` tool input is still "no input". Stable ACP session notices go to the same live-placeholder line as the acp-kit notice extension.
+
+### Not adopted
+
+- acp-kit `Logout` and `Config.OnAuthStatus`: the relay has no `!logout` command in the shared broker and no place to show an auth change outside a turn. Revisit when the broker offers them.
+
 ## [0.84.19] - 2026-12-03
 
 ### Fixed
