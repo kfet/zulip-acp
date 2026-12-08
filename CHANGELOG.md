@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.87.0] - 2026-12-07
+
 ### Added
 
 - Strict sealing (`seal.required`): the relay starts only when every served channel, view and notice target, route destination and named archive channel is sealed, DMs are off and `channels` has no `*`; at run time it refuses, and logs without content, every DM, upload and post, edit, move, typing notice or reaction outside a sealed channel. Declassify needs `seal.allow_declassify`. `docs/sealed-channels.md` lists the leak paths.
