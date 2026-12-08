@@ -1,12 +1,14 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/kfet/zulip-acp/internal/zulipproto"
+	"github.com/kfet/zulip-seal/keyfile"
 )
 
 // DefaultDeclassifyEmoji is the reaction that declassifies a message
@@ -163,27 +165,93 @@ type SealPolicy struct {
 func (c *Config) SealRequired() bool { return c.Seal != nil && c.Seal.Required }
 
 // validateSealRequired is the static half of strict mode; the channel
-// half needs the server and is CheckSealRequired.
+// half needs the server and is CheckSealRequired. It reports EVERY
+// problem, not only the first, and names config fields and channel
+// names only, never content.
+//
+// Without the server a name and an id of one channel cannot be matched,
+// so in strict mode a channel must be written the same way in
+// `channels` (and every target) as in sealed_channels.
 func (c *Config) validateSealRequired() error {
 	if !c.SealRequired() {
 		return nil
 	}
-	switch {
-	case len(c.SealedChannels) == 0:
-		return fmt.Errorf("seal.required needs at least one entry in sealed_channels")
-	case c.DMs:
-		return fmt.Errorf("seal.required: dms must be false, a direct message cannot be sealed")
-	case c.FollowsSubscriptions():
-		return fmt.Errorf("seal.required: channels must name its channels, not %q: a new subscription would be served unsealed", ChannelSentinel)
+	var errs []error
+	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf("seal.required: "+format, args...)) }
+	sealed := map[string]bool{}
+	for _, s := range c.SealedChannels {
+		sealed[strings.TrimSpace(s.Channel)] = true
 	}
-	if !c.Seal.AllowDeclassify {
-		for i, s := range c.SealedChannels {
-			if s.Declassify != nil {
-				return fmt.Errorf("sealed_channels[%d].declassify: seal.required forbids declassify unless seal.allow_declassify is true", i)
-			}
+	if len(c.SealedChannels) == 0 {
+		bad("sealed_channels is empty")
+	}
+	if c.DMs {
+		bad("dms must be false: a direct message cannot be sealed")
+	}
+	if c.FilesEnabled() {
+		bad("files.public_url must be unset: an upload cannot be sealed")
+	}
+	for i, ch := range c.Channels {
+		ch = strings.TrimSpace(ch)
+		switch {
+		case ch == ChannelSentinel:
+			bad("channels[%d] is %q: a new subscription would be served unsealed; name the channels", i, ChannelSentinel)
+		case !sealed[ch]:
+			bad("channels[%d] %q is not in sealed_channels (write it the same way, name or id, in both)", i, ch)
 		}
 	}
-	return nil
+	target := func(field, ch string) {
+		if ch = strings.TrimSpace(ch); ch != "" && !sealed[ch] {
+			bad("%s posts to channel %q, which is not in sealed_channels", field, ch)
+		}
+	}
+	for i, r := range c.Routes {
+		target(fmt.Sprintf("routes[%d].to", i), r.To)
+	}
+	for i, v := range c.Views {
+		ch, _, _ := strings.Cut(v.At, "/")
+		target(fmt.Sprintf("views[%d].at", i), ch)
+	}
+	for i, n := range c.Notify {
+		ch, _, _ := strings.Cut(n.At, "/")
+		target(fmt.Sprintf("notify[%d].at", i), ch)
+	}
+	if c.ArchiveChannel != nil {
+		target("archive_channel", *c.ArchiveChannel)
+	}
+	for i, s := range c.SealedChannels {
+		d := s.Declassify
+		if d == nil {
+			continue
+		}
+		if !c.Seal.AllowDeclassify {
+			bad("sealed_channels[%d].declassify is set but seal.allow_declassify is not true", i)
+		} else if sealed[strings.TrimSpace(d.Channel)] {
+			bad("sealed_channels[%d].declassify.channel %q is sealed: a declassified copy must go to an unsealed channel", i, d.Channel)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// checkSealKeys reads and parses the key file of every sealed channel,
+// and frees the keys at once. It reports every bad file, by path and
+// reason; it never prints a key.
+func (c *Config) checkSealKeys() error {
+	var errs []error
+	for i, s := range c.SealedChannels {
+		data, err := keyfile.ReadPrivate(s.KeyFile)
+		if err == nil {
+			var release func()
+			_, release, err = keyfile.Parse(data, keyfile.HeapAlloc)
+			if err == nil {
+				release()
+			}
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("sealed_channels[%d].key_file %s: %v", i, s.KeyFile, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // CheckSealRequired is the start check of strict mode: every served

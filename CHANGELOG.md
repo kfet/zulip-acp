@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `check-config` (and every start and reload) checks the seal rules: with `seal.required` it lists every unsealed channel, DM, upload and declassify target and a declassify without `allow_declassify`, and it checks that every sealed key file exists, is mode 0600 and parses. It exits 1 and prints no key or content.
+
 ## [0.87.0] - 2026-12-07
 
 ### Added

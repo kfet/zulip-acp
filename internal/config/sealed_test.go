@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -102,5 +104,67 @@ func TestCheckSealRequired(t *testing.T) {
 	}
 	if err := c.CheckSealRequired(map[int64]string{7: "work"}, sealed, map[string]int64{"notify[0]": 8}); err == nil || !strings.Contains(err.Error(), "notify[0]") {
 		t.Fatal(err)
+	}
+}
+
+func TestValidateSealRequiredReportsEverything(t *testing.T) {
+	arch := "notes"
+	c := &Config{
+		Seal:     &SealPolicy{Required: true},
+		DMs:      true,
+		Files:    &Files{PublicURL: "https://relay.example"},
+		Channels: []string{"work", "home", ChannelSentinel},
+		SealedChannels: []SealedChannel{{Channel: "work", KeyFile: "k",
+			Declassify: &Declassify{Channel: "notes", Topic: "t", OwnerIDs: []int64{1}}}},
+		Routes:         []Route{{From: "work", To: "home"}},
+		Views:          []View{{At: "home/list"}},
+		Notify:         []Notify{{At: "home/n"}},
+		ArchiveChannel: &arch,
+	}
+	err := c.validateSealRequired()
+	if err == nil {
+		t.Fatal("want errors")
+	}
+	for _, want := range []string{"dms", "files.public_url", `channels[1] "home"`, "channels[2]", "routes[0].to", "views[0].at", "notify[0].at", "archive_channel", "allow_declassify"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in:\n%v", want, err)
+		}
+	}
+	// With the flag, a declassify into a sealed channel is still wrong.
+	c = &Config{Seal: &SealPolicy{Required: true, AllowDeclassify: true}, Channels: []string{"work"},
+		SealedChannels: []SealedChannel{{Channel: "work", KeyFile: "k", Declassify: &Declassify{Channel: "work", Topic: "t", OwnerIDs: []int64{1}}}}}
+	if err := c.validateSealRequired(); err == nil || !strings.Contains(err.Error(), "is sealed") {
+		t.Fatal(err)
+	}
+	c = &Config{Seal: &SealPolicy{Required: true}, Channels: []string{"work"}, Views: []View{{At: "work/x"}},
+		SealedChannels: []SealedChannel{{Channel: "work", KeyFile: "k"}}}
+	if err := c.validateSealRequired(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Config{Seal: &SealPolicy{Required: true}}).validateSealRequired(); err == nil || !strings.Contains(err.Error(), "sealed_channels is empty") {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckSealKeys(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good")
+	os.WriteFile(good, []byte("1 AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\n"), 0o600)
+	open := filepath.Join(dir, "open")
+	os.WriteFile(open, []byte("1 AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\n"), 0o644)
+	junk := filepath.Join(dir, "junk")
+	os.WriteFile(junk, []byte("SECRETJUNK"), 0o600)
+	c := &Config{SealedChannels: []SealedChannel{{KeyFile: good}, {KeyFile: filepath.Join(dir, "none")}, {KeyFile: open}, {KeyFile: junk}}}
+	err := c.checkSealKeys()
+	if err == nil {
+		t.Fatal("want errors")
+	}
+	for _, want := range []string{"[1]", "[2]", "too open", "[3]"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "[0]") || strings.Contains(err.Error(), "SECRETJUNK") || strings.Contains(err.Error(), "AQEB") {
+		t.Fatalf("bad report: %v", err)
 	}
 }

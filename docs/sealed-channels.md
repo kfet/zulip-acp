@@ -76,6 +76,14 @@ Strict mode makes sure that no config can open a plaintext path:
   channel, every direct message (owner notices and update offers
   included), and every upload. The large-file upload paths are off.
 - A key that does not load stops the relay, in strict mode and out of it.
+- **`zulip-acp check-config` checks the same rules without the server**
+  (and so does every start and reload): it lists every problem at once —
+  each unsealed channel, view, notice, route or archive target, `dms`,
+  `files.public_url`, a declassify without `allow_declassify` or into a
+  sealed channel, and each missing, too-open or bad key file — and exits
+  1. It prints field names and paths, never a key or content. Without
+  the server a name and an id cannot be matched, so write each channel
+  the same way in `channels` and in `sealed_channels`.
 
 ## Leak paths
 

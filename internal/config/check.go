@@ -29,7 +29,8 @@ func (c *Config) ApplyEnv(getenv func(string) string) {
 
 // Check runs every check the relay can do before it reaches the
 // server: the field checks of Validate, the credentials, and that the
-// delete key file is readable with safe permissions. It never returns
+// delete key file and the sealed key files are readable with safe
+// permissions (and the sealed ones parse). It never returns
 // a key. The server-side checks (authentication, channel names, the
 // delete bot's login) run only at start.
 func (c *Config) Check() error {
@@ -44,7 +45,7 @@ func (c *Config) Check() error {
 			return err
 		}
 	}
-	return nil
+	return c.checkSealKeys()
 }
 
 // CheckFile loads path, applies the environment and runs Check. It is

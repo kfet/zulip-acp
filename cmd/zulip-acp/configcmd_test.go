@@ -204,3 +204,32 @@ func TestReadyToApply(t *testing.T) {
 		t.Fatalf("bad config not held: %q", logs)
 	}
 }
+
+func TestRunCheckConfigSealRequired(t *testing.T) {
+	dir := t.TempDir()
+	key := writeKey(t, dir, 0o600)
+	base := `"site":"https://z.example.com","bot_email":"b@example.com","bot_api_key":"k","seal":{"required":true}`
+	good := `{` + base + `,"channels":["work"],"sealed_channels":[{"channel":"work","key_file":"` + key + `"}]}`
+	var out, errb bytes.Buffer
+	if code := runCheckConfig([]string{"-config", cfgFile(t, good)}, noEnv, &out, &errb); code != 0 {
+		t.Fatalf("good: %d %s", code, errb.String())
+	}
+	bad := `{` + base + `,"dms":true,"channels":["work","home"],"sealed_channels":[{"channel":"work","key_file":"` + filepath.Join(dir, "none") + `",` +
+		`"declassify":{"channel":"notes","topic":"t","owner_ids":[1]}}]}`
+	out.Reset()
+	errb.Reset()
+	if code := runCheckConfig([]string{"-config", cfgFile(t, bad)}, noEnv, &out, &errb); code != 1 {
+		t.Fatalf("bad: code %d", code)
+	}
+	for _, want := range []string{"dms", `"home"`, "allow_declassify"} {
+		if !strings.Contains(errb.String(), want) {
+			t.Errorf("missing %q: %s", want, errb.String())
+		}
+	}
+	// The key file is checked once the fields pass.
+	missing := `{` + base + `,"channels":["work"],"sealed_channels":[{"channel":"work","key_file":"` + filepath.Join(dir, "none") + `"}]}`
+	errb.Reset()
+	if code := runCheckConfig([]string{"-config", cfgFile(t, missing)}, noEnv, &out, &errb); code != 1 || !strings.Contains(errb.String(), "key_file") {
+		t.Fatalf("missing key: %d %s", code, errb.String())
+	}
+}
