@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.85.0] - 2026-12-07
+
 ### Added
 
 - Login preflight: when a conversation has no live session, the relay asks the agent (ACP `auth/status`) whether the user must sign in. If so, it replies with the login guidance and does not create the session or send the prompt. It asks once per session creation, not per message. A turn that would abstain stays silent.
