@@ -1759,13 +1759,23 @@ func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string,
 	// sentinel on a path that could not abstain (an addressed turn)
 	// must not have the sentinel posted verbatim. After the outbox
 	// upload: an attachment is an answer.
-	if suffix == "" && h.cfg.SilentSentinel != "" && strings.TrimSpace(sink.messageText()) == strings.TrimSpace(h.cfg.SilentSentinel) {
-		h.cfg.Logf("handler: agent answered only with the sentinel in %s", conv.ID)
+	//
+	// "Only the sentinel" also covers a turn that holds the sentinel
+	// more than once, or next to notices the harness writes on its own
+	// (fir after a self-handoff). A turn that has real text keeps it,
+	// with every sentinel taken out.
+	silent, found := silentOnly(sink.messageText(), strings.TrimSpace(h.cfg.SilentSentinel))
+	if suffix == "" && silent {
+		h.cfg.Logf("handler: agent answered only with the sentinel in %s; suppressed (text %q)", conv.ID, capRunes(sink.messageText(), 200))
 		h.retract(fctx, conv.ID, split)
 		h.recordTurn(conv.ID, msgID, 0, leaf)
 		h.clearTail(conv.ID)
 		h.heartbeat(fctx, conv, sched)
 		return nil
+	}
+	if found {
+		stripped, serr := sink.stripSentinel(fctx, strings.TrimSpace(h.cfg.SilentSentinel))
+		h.cfg.Logf("handler: turn in %s held the sentinel and an answer (attachments=%t); posted with the sentinel removed (stripped=%t err=%v)", conv.ID, suffix != "", stripped, serr)
 	}
 	if stop != "" && stop != acp.StopReasonEndTurn {
 		suffix += fmt.Sprintf("\n\n*(stopped: %s)*", stop)

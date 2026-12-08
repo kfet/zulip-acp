@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The relay no longer posts the silent sentinel. A turn that holds only sentinels and harness notices (fir's "N unanswered message(s) carried into the new session" after a self-handoff) posts nothing; a turn with real text posts it with every sentinel removed. Each such turn writes a log line that tells whether it posted or was suppressed.
+
 ## [0.91.0] - 2026-12-08
 
 ### Added
