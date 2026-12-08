@@ -167,13 +167,22 @@ the host can read it):
 
 ## Set up
 
-1. **Device.** Make a device key pair for the relay with zulip-seal (the
-   `tpm` backend on Linux, the `se` backend on macOS). The key file holds
-   only hardware-bound blobs. Give the public key (`zpk1.…`) to whoever
-   makes the stream descriptor.
+1. **Device.** Make a device key pair for the relay with the `keygen`
+   command of zlite-relay (v0.2.0 or later), with the `tpm` backend on
+   Linux or the `se` backend on macOS:
+
+       zlite-bridge keygen -backend tpm -out relay.key
+
+   The key file holds only hardware-bound blobs. The command prints the
+   public key (`zpk1.…`); `zlite-bridge pubkey` prints it again. Give it
+   to whoever makes the stream descriptor.
 2. **Descriptor.** Make a stream descriptor for the channel and epoch
    that lists the public keys of every party: the relay, the edge, each
-   bridge. Pass it out of band. Never send a key or a descriptor through
+   bridge:
+
+       zlite-bridge descriptor -stream ID -epoch 1 -out desc.json zpk1.RELAY… zpk1.EDGE…
+
+   Pass it out of band. Never send a key or a descriptor through
    the Zulip server.
 3. **Edge.** Give the edge the same descriptor and restart it.
 4. **Relay.** Serve the channel and seal it, for example on Linux:
