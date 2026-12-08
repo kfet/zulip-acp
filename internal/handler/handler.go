@@ -336,6 +336,12 @@ type Config struct {
 	// OpsRunner runs one process. Nil uses the real os/exec runner.
 	OpsRunner OpsRunner
 
+	// Sealed reports whether a channel is sealed (see internal/sealing).
+	// In a sealed channel the splitter budget is capped at
+	// sealing.Budget and nothing is uploaded: a file would reach the
+	// server in plaintext. Nil means no channel is sealed.
+	Sealed func(streamID int64) bool
+
 	// Budget, SealMarker and ContinuationMarker configure the splitter.
 	Budget             int
 	SealMarker         string
@@ -1572,7 +1578,7 @@ func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string,
 	post := &convPoster{client: h.cfg.Client, key: conv.Key, prefix: h.addressee(conv)}
 	split, err := rollover.New(rollover.Config{
 		Poster:     post,
-		Budget:     prefixedBudget(h.cfg.Budget, post.prefix),
+		Budget:     prefixedBudget(h.budget(conv.Key), post.prefix),
 		SealMarker: h.cfg.SealMarker,
 		ContMarker: h.cfg.ContinuationMarker,
 	})
@@ -1744,7 +1750,7 @@ func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string,
 
 	fctx := context.WithoutCancel(ctx)
 	sink.dropRestatement(fctx)
-	suffix := h.uploadOutbox(fctx, h.localDir(conv, sess.Cwd))
+	suffix := h.uploadOutbox(fctx, conv.Key, h.localDir(conv, sess.Cwd))
 	if d := sink.Dropped(); len(d) > 0 {
 		suffix = dropUserNote(len(d)) + suffix
 		h.dropNotes.Store(conv.SessionKey(), dropAgentNote(d))
@@ -1892,6 +1898,10 @@ func (h *Handler) ack(ctx context.Context, msgID int64) func() {
 // and never rendered, so this path cannot fail the same way.
 func (h *Handler) rescue(ctx context.Context, post *convPoster, transcript string, cause error) {
 	if strings.TrimSpace(transcript) == "" {
+		return
+	}
+	if err := h.uploadAllowed(post.key); err != nil {
+		h.cfg.Logf("handler: could not post %d chars of output (%v), and %v", len(transcript), cause, err)
 		return
 	}
 	url, err := h.cfg.Client.Upload(ctx, "answer.md", zulipproto.ContentType("answer.md", nil), strings.NewReader(transcript))
@@ -2203,7 +2213,10 @@ func (h *Handler) sealMarker() string {
 // End of turn only: uploading opportunistically would race the agent
 // still writing the file. Uploaded files move to outbox/.sent/ so a
 // follow-up turn does not re-upload them.
-func (h *Handler) uploadOutbox(ctx context.Context, cwd string) string {
+func (h *Handler) uploadOutbox(ctx context.Context, key journal.Key, cwd string) string {
+	if err := h.uploadAllowed(key); err != nil {
+		return ""
+	}
 	dir := filepath.Join(cwd, OutboxDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {

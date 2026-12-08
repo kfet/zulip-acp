@@ -287,11 +287,11 @@ var errInboxDM = errors.New("a direct message is in no channel; " +
 func (h *Handler) inboxFor(key journal.Key, sender int64) string {
 	switch {
 	case slices.Contains(h.cfg.OpsOwners, sender):
-		return h.renderInbox(0)
+		return h.renderInbox(0, key)
 	case key.IsDM():
 		return "❌ " + errInboxDM.Error() + "."
 	}
-	return h.renderInbox(key.StreamID)
+	return h.renderInbox(key.StreamID, key)
 }
 
 // Inbox is zulipmcp.Config.Inbox: the inbox of the caller's channel.
@@ -303,7 +303,7 @@ func (h *Handler) Inbox(sessionKey string) (string, error) {
 	if k.IsDM() {
 		return "", errInboxDM
 	}
-	return h.renderInbox(k.StreamID), nil
+	return h.renderInbox(k.StreamID, k), nil
 }
 
 // lastSeen is when conv last saw activity, or the best fact the
@@ -320,8 +320,9 @@ func lastSeen(c journal.Conv) int64 {
 
 // renderInbox lists every live topic of channel streamID (0: of every
 // served channel) that is not done, grouped by state, newest activity
-// first.
-func (h *Handler) renderInbox(streamID int64) string {
+// first. A topic of a sealed channel is listed only in that channel:
+// its name must not reach the server in plaintext.
+func (h *Handler) renderInbox(streamID int64, here journal.Key) string {
 	groups := map[string][]journal.Conv{}
 	total := 0
 	for _, c := range h.cfg.Journal.Convs() {
@@ -329,6 +330,9 @@ func (h *Handler) renderInbox(streamID int64) string {
 			continue
 		}
 		if _, ok := h.cfg.Channels.Name(c.StreamID); !ok || (streamID != 0 && c.StreamID != streamID) {
+			continue
+		}
+		if h.sealed(c.Key) && c.StreamID != here.StreamID {
 			continue
 		}
 		state := ""

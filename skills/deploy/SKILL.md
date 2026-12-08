@@ -297,6 +297,16 @@ binary and `relay.log*`), migrate its `state/` into `~/.config/zulip-acp/state`
 **before** first start (preserves conversation continuity), then remove the old
 dir once the systemd service is verified live.
 
+## A sealed work relay
+
+When the relay runs on a work machine and talks to a server that must not
+see work text, seal its channel (`sealed_channels`). Follow
+`docs/sealed-channels.md` in this repo: share the key file of the
+`zlite-edge` (never through the server), add the channel to the edge's
+`streams`, give the channel by id in the relay config, and check the
+start log for `channel <id> is SEALED`. Hosts, channel ids, owner ids and
+key paths come from the operator: never write them into this repo.
+
 ## Realm one-time settings (bite once, documented forever)
 
 - **Message length**: Zulip truncates content past **10,000 chars silently**

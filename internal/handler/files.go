@@ -46,7 +46,11 @@ const (
 // PostFileTo satisfies command.FilePoster: it uploads f and posts a link
 // to it, with the caption, into the conversation.
 func (h *Handler) PostFileTo(token string, f command.OutFile) ([]string, error) {
-	if _, err := journal.ParseToken(token); err != nil {
+	key, err := journal.ParseToken(token)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.uploadAllowed(key); err != nil {
 		return nil, err
 	}
 	h.outOfBand.Store(token, true)
@@ -174,7 +178,7 @@ func NewUploads(h func() *Handler, fs *fileshare.Server) *Uploads {
 
 // UploadTargetFor mints a single-use PUT target for one file.
 func (u *Uploads) UploadTargetFor(token string, spec mcphost.UploadSpec) (mcphost.UploadTarget, error) {
-	if _, err := journal.ParseToken(token); err != nil {
+	if err := u.h().uploadAllowedToken(token); err != nil {
 		return mcphost.UploadTarget{}, err
 	}
 	url, ref, exp, err := u.fs.Mint(token, fileshare.Spec{
@@ -228,7 +232,7 @@ func NewZliteUploads(h func() *Handler, api UploadTargetAPI, timeout time.Durati
 
 // UploadTargetFor asks the server for a single-use PUT URL.
 func (z *ZliteUploads) UploadTargetFor(token string, spec mcphost.UploadSpec) (mcphost.UploadTarget, error) {
-	if _, err := journal.ParseToken(token); err != nil {
+	if err := z.h().uploadAllowedToken(token); err != nil {
 		return mcphost.UploadTarget{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), z.timeout)

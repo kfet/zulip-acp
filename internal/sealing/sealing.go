@@ -1,0 +1,632 @@
+// Package sealing makes a Zulip channel SEALED: the server stores and
+// routes only ciphertext for it.
+//
+// The wire format is the one of zlite-relay (library
+// github.com/kfet/zulip-seal): content is a "zb1." envelope, the topic
+// is a "t." token, and a zlite-edge in front of the server opens both
+// for the user's clients. The relay is one more writer on the channel,
+// the same as a zlite-bridge.
+//
+// Client wraps the Zulip client at the one place where topic and
+// content are both known. Every other package sees plaintext and does
+// not know that a channel is sealed. The rules are fail-closed:
+//
+//   - Content that does not open is dropped: an event is discarded, a
+//     fetched message is left out, GetMessage returns ErrUnsealed.
+//   - Nothing that would put plaintext on the server goes out: a widget,
+//     a topic move of more than one message, a move of somebody else's
+//     message, a move into or out of a sealed channel. Uploads are
+//     refused by the handler (see Handler.uploadAllowed), because an
+//     upload does not name a channel.
+package sealing
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/kfet/zulip-acp/internal/zulipproto"
+	"github.com/kfet/zulip-seal/envelope"
+	"github.com/kfet/zulip-seal/topiccache"
+)
+
+var (
+	// ErrUnsealed means a message in a sealed channel did not open:
+	// wrong key, unknown epoch, plaintext, or tampering.
+	ErrUnsealed = errors.New("sealing: message in a sealed channel does not open")
+	// ErrRefused means the operation would put plaintext on the
+	// server, or cannot be done without the sender's key binding.
+	ErrRefused = errors.New("sealing: not possible in a sealed channel")
+)
+
+// Budget is the largest message, in code points, that the relay posts in
+// a sealed channel. An envelope carries at most envelope.MaxPlaintext
+// bytes of JSON {"t":topic,"c":content}; JSON escaping makes one code
+// point at most 6 bytes (Go escapes <, > and & as \u003c), and a topic
+// is at most zulipproto.MaxTopicLength code points. So every message
+// within Budget fits in one envelope.
+const Budget = (envelope.MaxPlaintext - len(`{"t":"","c":""}`) - 6*zulipproto.MaxTopicLength) / 6
+
+// Inner is the Zulip surface the wrapper calls. *zulipproto.Client
+// satisfies it.
+type Inner interface {
+	SendMessage(ctx context.Context, streamID int64, topic, content string) (int64, error)
+	SendMessageWidget(ctx context.Context, streamID int64, topic, content, widget string) (int64, error)
+	EditMessage(ctx context.Context, id int64, content string) error
+	MoveAndEdit(ctx context.Context, id int64, topic, content string) error
+	MoveMessage(ctx context.Context, id int64, topic, propagateMode string) error
+	MoveMessageToChannel(ctx context.Context, id, streamID int64, topic, propagateMode string) error
+	DeleteTopic(ctx context.Context, streamID int64, topic string) error
+	GetMessage(ctx context.Context, id int64) (zulipproto.Message, error)
+	Messages(ctx context.Context, narrow []zulipproto.NarrowTerm, limit int, beforeID int64) ([]zulipproto.Message, error)
+	OldestMessage(ctx context.Context, narrow []zulipproto.NarrowTerm) (zulipproto.Message, bool, error)
+	MessagesAfter(ctx context.Context, narrow []zulipproto.NarrowTerm, afterID int64, limit int) ([]zulipproto.Message, bool, error)
+	Topics(ctx context.Context, streamID int64) ([]string, error)
+	SetTyping(ctx context.Context, op string, streamID int64, topic string, userIDs []int64) error
+
+	// The rest passes through unchanged: a DM is never sealed, and a
+	// reaction or an upload names no topic and carries no text.
+	SendDirectMessage(ctx context.Context, userIDs []int64, content string) (int64, error)
+	SendDirectMessageWidget(ctx context.Context, userIDs []int64, content, widget string) (int64, error)
+	DeleteMessage(ctx context.Context, id int64) error
+	UserByID(ctx context.Context, id int64) (zulipproto.User, error)
+	Upload(ctx context.Context, filename, contentType string, r io.Reader) (string, error)
+	DownloadUpload(ctx context.Context, uploadPath string, max int64) ([]byte, string, error)
+	TemporaryUpload(ctx context.Context, uploadPath string) (url string, size int64, contentType string, err error)
+	AddReaction(ctx context.Context, messageID int64, emoji string) error
+	RemoveReaction(ctx context.Context, messageID int64, emoji string) error
+}
+
+// Channel is one sealed channel.
+type Channel struct {
+	StreamID int64
+	Ring     *envelope.Keyring
+	// Topics maps tokens to names. CachePath is where it is saved
+	// (sealed); empty keeps it in memory only.
+	Topics    *topiccache.Cache
+	CachePath string
+	// Declassify, when set, lets an owner's reaction copy one message
+	// out of the channel in plaintext. See declassify.go.
+	Declassify *Declassify
+}
+
+// Config configures a Client.
+type Config struct {
+	Inner Inner
+	// Self is the bot's user id: the sender id that the envelopes of
+	// its own messages bind.
+	Self     int64
+	Channels []Channel
+	// Logf receives operational messages. It never receives content or
+	// topic names.
+	Logf func(format string, args ...any)
+}
+
+// meta is what the wrapper knows about one message.
+type meta struct {
+	sealed   bool
+	streamID int64
+	topic    string
+	content  string
+	sender   int64
+}
+
+// metaCap bounds the message memory. Streaming edits hit the newest
+// messages; an older one costs one GetMessage.
+const metaCap = 1024
+
+// Client is a sealed view of a Zulip client. It is safe for concurrent
+// use.
+type Client struct {
+	Inner
+	self  int64
+	chans map[int64]*Channel
+	logf  func(format string, args ...any)
+
+	mu    sync.Mutex
+	msgs  map[int64]meta
+	order []int64
+}
+
+// New returns a Client. It fails when a channel has no keyring or
+// appears twice.
+func New(cfg Config) (*Client, error) {
+	if cfg.Inner == nil {
+		return nil, errors.New("sealing: no client")
+	}
+	c := &Client{Inner: cfg.Inner, self: cfg.Self, chans: map[int64]*Channel{}, logf: cfg.Logf, msgs: map[int64]meta{}}
+	if c.logf == nil {
+		c.logf = func(string, ...any) {}
+	}
+	for i := range cfg.Channels {
+		ch := cfg.Channels[i]
+		if ch.Ring == nil {
+			return nil, fmt.Errorf("sealing: channel %d: no key", ch.StreamID)
+		}
+		if _, dup := c.chans[ch.StreamID]; dup {
+			return nil, fmt.Errorf("sealing: channel %d appears twice", ch.StreamID)
+		}
+		if d := ch.Declassify; d != nil && (d.StreamID == 0 || d.Topic == "" || d.Emoji == "" || len(d.Owners) == 0) {
+			return nil, fmt.Errorf("sealing: channel %d: declassify needs a channel, a topic, an emoji and owners", ch.StreamID)
+		}
+		if ch.Topics == nil {
+			ch.Topics = topiccache.New()
+		}
+		c.chans[ch.StreamID] = &ch
+	}
+	for id, ch := range c.chans {
+		if d := ch.Declassify; d != nil && c.Sealed(d.StreamID) {
+			return nil, fmt.Errorf("sealing: channel %d: declassify target %d is sealed", id, d.StreamID)
+		}
+	}
+	return c, nil
+}
+
+// Sealed reports whether streamID is a sealed channel.
+func (c *Client) Sealed(streamID int64) bool {
+	_, ok := c.chans[streamID]
+	return ok
+}
+
+func (c *Client) remember(id int64, m meta) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.msgs[id]; !ok {
+		c.order = append(c.order, id)
+		if len(c.order) > metaCap {
+			delete(c.msgs, c.order[0])
+			c.order = c.order[1:]
+		}
+	}
+	c.msgs[id] = m
+}
+
+func (c *Client) recall(id int64) (meta, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.msgs[id]
+	return m, ok
+}
+
+// lookup returns what is known of message id, from memory or from the
+// server. sealed is false for a message outside any sealed channel. The
+// wrapper remembers every message it sends, so the streaming edits of
+// the relay cost no extra request.
+func (c *Client) lookup(ctx context.Context, id int64) (m meta, sealed bool, err error) {
+	if m, ok := c.recall(id); ok {
+		return m, m.sealed, nil
+	}
+	if _, err := c.GetMessage(ctx, id); err != nil {
+		return meta{}, false, err
+	}
+	m, _ = c.recall(id)
+	return m, m.sealed, nil
+}
+
+// seal seals a message of the bot for (streamID, topic).
+func (c *Client) seal(ch *Channel, topic, content string) (token, body string, err error) {
+	token, body, err = ch.Ring.Seal(envelope.Context{StreamID: ch.StreamID, SenderID: c.self}, envelope.Payload{Topic: topic, Content: content})
+	if err != nil {
+		return "", "", fmt.Errorf("sealing: %w", err)
+	}
+	c.learn(ch, token, topic)
+	return token, body, nil
+}
+
+// learn records token -> name and saves the cache when it changed.
+func (c *Client) learn(ch *Channel, token, name string) {
+	ch.Topics.Put(token, name)
+	if ch.CachePath == "" {
+		return
+	}
+	if err := ch.Topics.Save(ch.CachePath, ch.Ring); err != nil {
+		c.logf("sealing: save topic cache of channel %d: %v", ch.StreamID, err)
+	}
+}
+
+// token is the current-epoch token of name.
+func (c *Client) token(ch *Channel, name string) string {
+	t, _ := ch.Ring.Token(ch.Ring.Current(), ch.StreamID, name)
+	c.learn(ch, t, name)
+	return t
+}
+
+// open opens m in place. It reports false when m is in a sealed channel
+// and does not open.
+func (c *Client) open(m *zulipproto.Message) bool {
+	ch, ok := c.chans[m.StreamID]
+	if m.Type != zulipproto.MessageTypeStream || !ok {
+		c.remember(m.ID, meta{streamID: m.StreamID, sender: m.SenderID})
+		return true
+	}
+	p, err := ch.Ring.Open(envelope.Context{StreamID: m.StreamID, SenderID: m.SenderID}, m.Topic, m.Content)
+	if err != nil {
+		c.logf("sealing: message %d in channel %d does not open (%v); dropped", m.ID, m.StreamID, err)
+		return false
+	}
+	c.learn(ch, m.Topic, p.Topic)
+	m.Topic = p.Topic
+	m.Content = p.Content
+	if p.Sender != "" {
+		// A message mirrored by a zlite bridge names its author inside
+		// the envelope; the sender of record is the bridge bot.
+		m.SenderName = p.Sender
+	}
+	c.remember(m.ID, meta{sealed: true, streamID: m.StreamID, topic: p.Topic, content: p.Content, sender: m.SenderID})
+	return true
+}
+
+// attribute puts a mirrored author's name in front of text, the way the
+// zlite bridge does.
+func attribute(name, text string) string {
+	if name == "" {
+		return text
+	}
+	return "**" + name + ":** " + text
+}
+
+// SendMessage seals content and topic in a sealed channel.
+func (c *Client) SendMessage(ctx context.Context, streamID int64, topic, content string) (int64, error) {
+	return c.SendMessageWidget(ctx, streamID, topic, content, "")
+}
+
+// SendMessageWidget refuses a widget in a sealed channel: its text
+// would reach the server in plaintext.
+func (c *Client) SendMessageWidget(ctx context.Context, streamID int64, topic, content, widget string) (int64, error) {
+	ch, ok := c.chans[streamID]
+	if !ok {
+		id, err := c.Inner.SendMessageWidget(ctx, streamID, topic, content, widget)
+		if err == nil {
+			c.remember(id, meta{streamID: streamID, sender: c.self})
+		}
+		return id, err
+	}
+	if widget != "" {
+		return 0, fmt.Errorf("%w: widget", ErrRefused)
+	}
+	// The splitter keeps answers within Budget; a longer one-shot post
+	// (a command reply) goes out as several messages. The first id is
+	// returned.
+	var first int64
+	for _, part := range parts(content) {
+		token, body, err := c.seal(ch, topic, part)
+		if err != nil {
+			return 0, err
+		}
+		id, err := c.Inner.SendMessage(ctx, streamID, token, body)
+		if err != nil {
+			return 0, err
+		}
+		c.remember(id, meta{sealed: true, streamID: streamID, topic: topic, content: part, sender: c.self})
+		if first == 0 {
+			first = id
+		}
+	}
+	return first, nil
+}
+
+// parts cuts s into pieces of at most Budget code points, after a line
+// end where it can.
+func parts(s string) []string {
+	var out []string
+	for utf8.RuneCountInString(s) > Budget {
+		cut := 0
+		for range Budget {
+			_, n := utf8.DecodeRuneInString(s[cut:])
+			cut += n
+		}
+		if nl := strings.LastIndexByte(s[:cut], '\n'); nl > cut/2 {
+			cut = nl + 1
+		}
+		out = append(out, s[:cut])
+		s = s[cut:]
+	}
+	return append(out, s)
+}
+
+// SendDirectMessage passes through; the wrapper remembers the id, so a
+// later edit costs no lookup.
+func (c *Client) SendDirectMessage(ctx context.Context, userIDs []int64, content string) (int64, error) {
+	return c.SendDirectMessageWidget(ctx, userIDs, content, "")
+}
+
+// SendDirectMessageWidget is SendDirectMessage with a widget.
+func (c *Client) SendDirectMessageWidget(ctx context.Context, userIDs []int64, content, widget string) (int64, error) {
+	id, err := c.Inner.SendDirectMessageWidget(ctx, userIDs, content, widget)
+	if err == nil {
+		c.remember(id, meta{sender: c.self})
+	}
+	return id, err
+}
+
+// EditMessage seals the new content for the message's topic.
+func (c *Client) EditMessage(ctx context.Context, id int64, content string) error {
+	m, sealed, err := c.lookup(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !sealed {
+		return c.Inner.EditMessage(ctx, id, content)
+	}
+	if m.sender != c.self {
+		return fmt.Errorf("%w: edit of another sender's message", ErrRefused)
+	}
+	_, body, err := c.seal(c.chans[m.streamID], m.topic, content)
+	if err != nil {
+		return err
+	}
+	if err := c.Inner.EditMessage(ctx, id, body); err != nil {
+		return err
+	}
+	m.content = content
+	c.remember(id, m)
+	return nil
+}
+
+// MoveMessage moves one bot message in a sealed channel and seals its
+// content again for the new topic. The envelope binds the topic token,
+// and only the sender can change a body, so a move of more messages
+// (change_later, change_all) or of a human's message is refused.
+func (c *Client) MoveMessage(ctx context.Context, id int64, topic, propagateMode string) error {
+	m, sealed, err := c.lookup(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !sealed {
+		return c.Inner.MoveMessage(ctx, id, topic, propagateMode)
+	}
+	if propagateMode != "change_one" || m.sender != c.self {
+		return fmt.Errorf("%w: topic move", ErrRefused)
+	}
+	token, body, err := c.seal(c.chans[m.streamID], topic, m.content)
+	if err != nil {
+		return err
+	}
+	if err := c.Inner.MoveAndEdit(ctx, id, token, body); err != nil {
+		return err
+	}
+	m.topic = topic
+	c.remember(id, m)
+	return nil
+}
+
+// MoveMessageToChannel refuses a move into or out of a sealed channel.
+func (c *Client) MoveMessageToChannel(ctx context.Context, id, streamID int64, topic, propagateMode string) error {
+	if c.Sealed(streamID) {
+		return fmt.Errorf("%w: move into a sealed channel", ErrRefused)
+	}
+	if _, sealed, err := c.lookup(ctx, id); err != nil || sealed {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: move out of a sealed channel", ErrRefused)
+	}
+	return c.Inner.MoveMessageToChannel(ctx, id, streamID, topic, propagateMode)
+}
+
+// TopicDeleter deletes a whole topic. The delete bot of the archive
+// control is one.
+type TopicDeleter interface {
+	DeleteTopic(ctx context.Context, streamID int64, topic string) error
+}
+
+// DeleteTopic deletes the topic under its token of every epoch.
+func (c *Client) DeleteTopic(ctx context.Context, streamID int64, topic string) error {
+	return c.deleteTopic(ctx, c.Inner, streamID, topic)
+}
+
+func (c *Client) deleteTopic(ctx context.Context, d TopicDeleter, streamID int64, topic string) error {
+	ch, ok := c.chans[streamID]
+	if !ok {
+		return d.DeleteTopic(ctx, streamID, topic)
+	}
+	for _, e := range ch.Ring.Epochs() {
+		t, _ := ch.Ring.Token(e, streamID, topic)
+		if err := d.DeleteTopic(ctx, streamID, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Deleter wraps another client's DeleteTopic (the delete bot), so that
+// it too names a sealed topic by its tokens. A nil d stays nil.
+func (c *Client) Deleter(d TopicDeleter) TopicDeleter {
+	if d == nil {
+		return nil
+	}
+	return deleter{c: c, d: d}
+}
+
+type deleter struct {
+	c *Client
+	d TopicDeleter
+}
+
+func (x deleter) DeleteTopic(ctx context.Context, streamID int64, topic string) error {
+	return x.c.deleteTopic(ctx, x.d, streamID, topic)
+}
+
+// GetMessage opens the message; one that does not open is ErrUnsealed.
+func (c *Client) GetMessage(ctx context.Context, id int64) (zulipproto.Message, error) {
+	m, err := c.Inner.GetMessage(ctx, id)
+	if err != nil {
+		return m, err
+	}
+	if !c.open(&m) {
+		return zulipproto.Message{}, ErrUnsealed
+	}
+	return m, nil
+}
+
+// narrow replaces the topic operand of a sealed channel with its token.
+// A narrow by topic finds only the current epoch.
+func (c *Client) narrow(terms []zulipproto.NarrowTerm) []zulipproto.NarrowTerm {
+	var ch *Channel
+	for _, t := range terms {
+		if id, ok := t.Operand.(int64); ok && (t.Operator == "channel" || t.Operator == "stream") {
+			ch = c.chans[id]
+		}
+	}
+	if ch == nil {
+		return terms
+	}
+	out := make([]zulipproto.NarrowTerm, len(terms))
+	for i, t := range terms {
+		if name, ok := t.Operand.(string); ok && t.Operator == "topic" {
+			t.Operand = c.token(ch, name)
+		}
+		out[i] = t
+	}
+	return out
+}
+
+// keep opens msgs in place and leaves out those that do not open.
+func (c *Client) keep(msgs []zulipproto.Message) []zulipproto.Message {
+	out := msgs[:0]
+	for _, m := range msgs {
+		if c.open(&m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// Messages opens every message; those that do not open are left out.
+// A page whose every message is left out is not returned empty while
+// older messages remain: a pager would read it as the end. The next page
+// back is read instead.
+func (c *Client) Messages(ctx context.Context, narrow []zulipproto.NarrowTerm, limit int, beforeID int64) ([]zulipproto.Message, error) {
+	narrow = c.narrow(narrow)
+	for {
+		raw, err := c.Inner.Messages(ctx, narrow, limit, beforeID)
+		if err != nil {
+			return nil, err
+		}
+		if len(raw) == 0 {
+			return raw, nil
+		}
+		oldest := raw[0].ID
+		if kept := c.keep(raw); len(kept) > 0 {
+			return kept, nil
+		}
+		beforeID = oldest
+	}
+}
+
+// MessagesAfter is Messages for the forward pager.
+func (c *Client) MessagesAfter(ctx context.Context, narrow []zulipproto.NarrowTerm, afterID int64, limit int) ([]zulipproto.Message, bool, error) {
+	narrow = c.narrow(narrow)
+	for {
+		raw, newest, err := c.Inner.MessagesAfter(ctx, narrow, afterID, limit)
+		if err != nil {
+			return nil, false, err
+		}
+		if len(raw) == 0 {
+			return raw, newest, nil
+		}
+		last := raw[len(raw)-1].ID
+		if kept := c.keep(raw); len(kept) > 0 || newest {
+			return kept, newest, nil
+		}
+		afterID = last
+	}
+}
+
+// OldestMessage returns ErrUnsealed when the oldest message does not
+// open.
+func (c *Client) OldestMessage(ctx context.Context, narrow []zulipproto.NarrowTerm) (zulipproto.Message, bool, error) {
+	m, ok, err := c.Inner.OldestMessage(ctx, c.narrow(narrow))
+	if err != nil || !ok {
+		return m, ok, err
+	}
+	if !c.open(&m) {
+		return zulipproto.Message{}, false, ErrUnsealed
+	}
+	return m, true, nil
+}
+
+// Topics maps the tokens of a sealed channel to names. A token that the
+// cache does not know is left out.
+func (c *Client) Topics(ctx context.Context, streamID int64) ([]string, error) {
+	names, err := c.Inner.Topics(ctx, streamID)
+	ch, ok := c.chans[streamID]
+	if err != nil || !ok {
+		return names, err
+	}
+	out := names[:0]
+	for _, t := range names {
+		if n, ok := ch.Topics.Name(t); ok {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+// SetTyping sends the token in place of a sealed topic name.
+func (c *Client) SetTyping(ctx context.Context, op string, streamID int64, topic string, userIDs []int64) error {
+	if ch, ok := c.chans[streamID]; ok {
+		topic = c.token(ch, topic)
+	}
+	return c.Inner.SetTyping(ctx, op, streamID, topic, userIDs)
+}
+
+// OpenEvent opens the content and topics of a message or
+// update_message event in a sealed channel. It reports false when the
+// event must be dropped: its content does not open, or a topic token
+// has no known name.
+func (c *Client) OpenEvent(ctx context.Context, ev zulipproto.Event) (zulipproto.Event, bool) {
+	switch ev.Type {
+	case zulipproto.EventMessage:
+		if ev.Message == nil {
+			return ev, true
+		}
+		m := *ev.Message
+		if !c.open(&m) {
+			return ev, false
+		}
+		ev.Message = &m
+		return ev, true
+	case zulipproto.EventUpdateMessage:
+		ch, ok := c.chans[ev.StreamID]
+		if !ok {
+			if c.Sealed(ev.NewStreamID) {
+				c.logf("sealing: message %d moved into sealed channel %d; dropped", ev.MessageID, ev.NewStreamID)
+				return ev, false
+			}
+			return ev, true
+		}
+		if ev.NewStreamID != 0 && ev.NewStreamID != ev.StreamID {
+			c.logf("sealing: message %d moved out of sealed channel %d; dropped", ev.MessageID, ev.StreamID)
+			return ev, false
+		}
+		if ev.OrigTopic != "" {
+			name, ok := ch.Topics.Name(ev.OrigTopic)
+			if !ok {
+				c.logf("sealing: move of message %d from an unknown topic token; dropped", ev.MessageID)
+				return ev, false
+			}
+			ev.OrigTopic = name
+		}
+		if ev.Topic == "" && ev.Content == "" {
+			return ev, true
+		}
+		m, err := c.GetMessage(ctx, ev.MessageID)
+		if err != nil {
+			c.logf("sealing: update of message %d: %v; dropped", ev.MessageID, err)
+			return ev, false
+		}
+		if ev.Topic != "" {
+			ev.Topic = m.Topic
+		}
+		if ev.Content != "" {
+			ev.Content = m.Content
+		}
+		return ev, true
+	}
+	return ev, true
+}

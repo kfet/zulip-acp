@@ -999,3 +999,35 @@ func TestMessagesAfter(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+func TestMoveAndEdit(t *testing.T) {
+	ts := newServer(t, func(recordedReq) (int, string) { return 200, okJSON("") })
+	c := newClient(t, ts)
+	if err := c.MoveAndEdit(context.Background(), 7, "t.new", "zb1.1.body"); err != nil {
+		t.Fatal(err)
+	}
+	req := ts.requests()[0]
+	if req.method != http.MethodPatch || req.path != "/api/v1/messages/7" {
+		t.Fatalf("request = %+v", req)
+	}
+	for k, want := range map[string]string{
+		"topic":                           "t.new",
+		"content":                         "zb1.1.body",
+		"propagate_mode":                  "change_one",
+		"send_notification_to_old_thread": "false",
+		"send_notification_to_new_thread": "false",
+	} {
+		if got := req.form.Get(k); got != want {
+			t.Fatalf("form[%s] = %q, want %q", k, got, want)
+		}
+	}
+	if err := c.MoveAndEdit(context.Background(), 7, strings.Repeat("x", MaxTopicLength+1), "b"); err == nil {
+		t.Fatal("long topic")
+	}
+	if err := c.MoveAndEdit(context.Background(), 7, "t", strings.Repeat("x", MaxMessageLength+1)); err == nil {
+		t.Fatal("long content")
+	}
+	if len(ts.requests()) != 1 {
+		t.Fatal("a refused move reached the server")
+	}
+}

@@ -332,6 +332,12 @@ type Config struct {
 	// behaves exactly as any other topic.
 	AutotopicChannels []string `json:"autotopic_channels,omitempty"`
 
+	// SealedChannels makes served channels SEALED: the server stores
+	// only ciphertext for them (zlite-relay wire format; a zlite-edge
+	// opens it for clients). Content that does not open is dropped.
+	// Each channel must also be served. See docs/sealed-channels.md.
+	SealedChannels []SealedChannel `json:"sealed_channels,omitempty"`
+
 	// DMs enables direct-message conversations: 1:1 and group DMs with
 	// the bot. Default FALSE — serving DMs is an explicit decision.
 	//
@@ -904,6 +910,9 @@ func Load(path string) (*Config, error) {
 // checked separately by ValidateCredentials.
 func (c *Config) Validate() error {
 	if err := c.validateTopicStatus(); err != nil {
+		return err
+	}
+	if err := c.validateSealed(); err != nil {
 		return err
 	}
 	if _, err := autoupdate.ParseMode(c.AutoUpdate); err != nil {

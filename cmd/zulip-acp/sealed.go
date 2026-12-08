@@ -1,0 +1,89 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/kfet/zulip-acp/internal/config"
+	"github.com/kfet/zulip-acp/internal/sealing"
+	"github.com/kfet/zulip-seal/keyfile"
+	"github.com/kfet/zulip-seal/secmem"
+	"github.com/kfet/zulip-seal/topiccache"
+)
+
+// secretAlloc is the key allocator seam: memfd_secret memory where the
+// kernel has it.
+var secretAlloc = func(n int) ([]byte, func(), error) {
+	b, err := secmem.New(n)
+	if err != nil {
+		return nil, nil, err
+	}
+	return b.Bytes(), b.Destroy, nil
+}
+
+// keyAlloc holds keys in secret memory, or in ordinary memory (with a
+// warning) on a platform without it, e.g. macOS.
+func keyAlloc(logf func(string, ...any)) keyfile.Alloc {
+	return func(n int) ([]byte, func(), error) {
+		b, free, err := secretAlloc(n)
+		if err == nil {
+			return b, free, nil
+		}
+		logf("zulip-acp: WARN sealed keys are in ordinary memory: %v", err)
+		return keyfile.HeapAlloc(n)
+	}
+}
+
+// openSealed loads the key and the topic cache of every sealed channel
+// and returns the sealed client over inner. It returns nil when no
+// channel is sealed. release frees the keys.
+func openSealed(chans []config.ResolvedSealed, inner sealing.Inner, self int64, logf func(string, ...any)) (c *sealing.Client, release func(), err error) {
+	var frees []func()
+	all := func() {
+		for _, f := range frees {
+			f()
+		}
+	}
+	if len(chans) == 0 {
+		return nil, all, nil
+	}
+	defer func() {
+		if err != nil {
+			all()
+		}
+	}()
+	out := make([]sealing.Channel, 0, len(chans))
+	for _, r := range chans {
+		data, err := keyfile.ReadPrivate(r.KeyFile)
+		if err != nil {
+			return nil, nil, fmt.Errorf("sealed channel %d: %w", r.StreamID, err)
+		}
+		ring, free, err := keyfile.Parse(data, keyAlloc(logf))
+		if err != nil {
+			return nil, nil, fmt.Errorf("sealed channel %d: %s: %w", r.StreamID, r.KeyFile, err)
+		}
+		frees = append(frees, free)
+		for _, p := range []string{r.TopicCache, r.DonePath} {
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				return nil, nil, fmt.Errorf("sealed channel %d: %w", r.StreamID, err)
+			}
+		}
+		cache, err := topiccache.Load(r.TopicCache, ring)
+		if err != nil {
+			return nil, nil, fmt.Errorf("sealed channel %d: topic cache %s: %w", r.StreamID, r.TopicCache, err)
+		}
+		ch := sealing.Channel{StreamID: r.StreamID, Ring: ring, Topics: cache, CachePath: r.TopicCache}
+		if d := r.Declassify; d != nil {
+			ch.Declassify = &sealing.Declassify{StreamID: d.StreamID, Topic: d.Topic, Emoji: d.Emoji, Owners: d.OwnerIDs, DonePath: r.DonePath}
+			logf("zulip-acp: sealed channel %d: :%s: by an owner declassifies to channel %d", r.StreamID, d.Emoji, d.StreamID)
+		}
+		logf("zulip-acp: channel %d is SEALED (key epoch %d)", r.StreamID, ring.Current())
+		out = append(out, ch)
+	}
+	c, err = sealing.New(sealing.Config{Inner: inner, Self: self, Channels: out, Logf: logf})
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, all, nil
+}

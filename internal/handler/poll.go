@@ -159,7 +159,8 @@ func pollQuestion(effective, filter string) string {
 // nothing else. That is why the panel — not this message — carries the
 // `!model <id>` list a non-widget reader needs.
 func (h *Handler) postModelPoll(ctx context.Context, post *convPoster, key journal.Key, engaged bool, effective, filter string, choices []zulipproto.ZFormChoice) int64 {
-	if !engaged || len(choices) == 0 {
+	// In a sealed channel the server cannot expand a sealed "/poll".
+	if !engaged || len(choices) == 0 || h.sealed(key) {
 		return 0
 	}
 	content := zulipproto.PollContent(pollQuestion(effective, filter), pollOptions(choices))

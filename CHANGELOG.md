@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Sealed channels (`sealed_channels`): the server stores only ciphertext for the channel, in the zlite-relay wire format (library `github.com/kfet/zulip-seal`), so a `zlite-edge` shows it to clients. Content that does not open is dropped; files, widgets and multi-message topic moves are refused there. An owner's `:outbox_tray:` reaction copies one message out in plaintext (`declassify`). See `docs/sealed-channels.md`.
+
 ## [0.85.0] - 2026-12-07
 
 ### Added

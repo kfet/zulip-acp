@@ -99,6 +99,10 @@ internal/journal/       (stream_id, topic) → conv-id alias map + tail/opts msg
                         `topic_state`, `!state` and `!inbox`;
                         stateimport.go = the staged `import-states` file
 internal/reload/        graceful reload: drain + re-exec in place, cursor handoff
+internal/sealing/       SEALED channels: a decorator over the Zulip client that
+                        seals posts/edits/moves and opens reads/events in the
+                        zlite-relay wire format (github.com/kfet/zulip-seal);
+                        fail-closed; declassify.go = owner-reaction copy out
 internal/rollover/      pure 10k-code-point message splitter (NO Zulip imports)
 internal/statusline/    Zulip-markdown status-line renderer (live spinner +
                         italic footer under the finished answer)

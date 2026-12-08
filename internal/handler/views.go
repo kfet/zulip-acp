@@ -303,13 +303,20 @@ func viewable(c journal.Conv, src []int64) bool {
 	return !c.Retired && !c.IsDM() && inSources(src, c.StreamID)
 }
 
+// shownIn is viewable for a list posted in channel dest: a topic of a
+// sealed channel is listed only in that channel, so that its name never
+// reaches the server in plaintext.
+func (h *Handler) shownIn(c journal.Conv, src []int64, dest int64) bool {
+	return viewable(c, src) && (!h.sealed(c.Key) || c.StreamID == dest)
+}
+
 // syncNotices posts a notice for each conv that is in one of n's
 // states and has none, and deletes the notice of each conv that left
 // them. It returns the notices that exist now.
 func (h *Handler) syncNotices(ctx context.Context, n config.ResolvedNotify, have map[string]int64, convs []journal.Conv) map[string]int64 {
 	out := map[string]int64{}
 	for _, c := range convs {
-		if !viewable(c, n.Sources) || c.State == nil || !slices.Contains(n.OnEnter, c.State.State) {
+		if !h.shownIn(c, n.Sources, n.StreamID) || c.State == nil || !slices.Contains(n.OnEnter, c.State.State) {
 			continue
 		}
 		if id, ok := have[c.ID]; ok {
@@ -376,7 +383,7 @@ func (h *Handler) renderView(v config.ResolvedView, convs []journal.Conv) string
 	groups := make([][]journal.Conv, len(v.Groups))
 	n := 0
 	for _, c := range convs {
-		if !viewable(c, v.Sources) {
+		if !h.shownIn(c, v.Sources, v.StreamID) {
 			continue
 		}
 		if g := h.viewGroup(v, c); g >= 0 {

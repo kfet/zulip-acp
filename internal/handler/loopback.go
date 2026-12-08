@@ -262,7 +262,7 @@ func (h *Handler) PostToIDs(token, text string) ([]string, error) {
 	post := &convPoster{client: h.cfg.Client, key: key}
 	split, err := rollover.New(rollover.Config{
 		Poster:     post,
-		Budget:     h.cfg.Budget,
+		Budget:     h.budget(key),
 		SealMarker: h.cfg.SealMarker,
 		ContMarker: h.cfg.ContinuationMarker,
 	})

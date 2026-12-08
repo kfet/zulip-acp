@@ -106,7 +106,7 @@ func TestInbox(t *testing.T) {
 		}
 		return c
 	}
-	if got := hh.h.renderInbox(0); got != "📭 Inbox empty: no open topics." {
+	if got := hh.h.renderInbox(0, journal.Key{}); got != "📭 Inbox empty: no open topics." {
 		t.Fatalf("empty = %q", got)
 	}
 	set("ask", journal.StateNeedsYou, "pick A or B", 3)
@@ -122,7 +122,7 @@ func TestInbox(t *testing.T) {
 	_, _, _ = j.SetState(dm.ID, journal.TopicState{State: journal.StateNeedsYou})
 	_, _ = j.Ensure(journal.Channel(99, "elsewhere"))
 
-	got := hh.h.renderInbox(0)
+	got := hh.h.renderInbox(0, journal.Key{})
 	want := []string{
 		"📥 5 open topics",
 		"**❓ needs you** (1)",
@@ -192,7 +192,7 @@ func TestInboxIsBounded(t *testing.T) {
 		c, _ := hh.j.Ensure(journal.Channel(4, fmt.Sprintf("%03d %s", i, strings.Repeat("x", 50))))
 		_, _, _ = hh.j.SetState(c.ID, journal.TopicState{State: journal.StateFYI, Reason: strings.Repeat("r", 40)})
 	}
-	got := hh.h.renderInbox(0)
+	got := hh.h.renderInbox(0, journal.Key{})
 	if n := len([]rune(got)); n > inboxMaxRunes+50 {
 		t.Fatalf("inbox has %d runes", n)
 	}

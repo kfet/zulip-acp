@@ -467,6 +467,7 @@ omitted only when `"dms": true` makes it a DM-only relay).
 | `views` | `[]` | `{at, sources, groups, stale_after, collapse}`: one relay-edited message at `"channel/topic"` that lists the topics of `sources` by state |
 | `notify` | `[]` | `{at, on_enter, sources}`: a short message at `"channel/topic"` while a topic is in an `on_enter` state |
 | `lifecycle` | `[]` | `{when: {states, idle}, action: "archive", prefix_source, sources}`: archive an idle topic by itself. See [Routes, views and notify](#routes-views-and-notify) |
+| `sealed_channels` | `[]` | channels the server stores only as ciphertext (zlite-relay format), with an optional owner-reaction `declassify`. See [Sealed channels](#sealed-channels-sealed_channels) |
 | `dms` | `false` | serve direct messages (1:1 and group). Not gated by `channels` |
 | `allowed_user_ids` | everyone | restrict who the relay answers, in channels and DMs alike |
 | `update_owner_ids` | none | user ids that may run `!update`, approve auto-updates and confirm a delete. With none, those controls are off |
@@ -1179,6 +1180,18 @@ Useful flags: `--print-paths`, `--version`, `--channels`, `--agent-cmd`,
 `--state-dir`. Set `ZULIP_ACP_DEBUG=1` for protocol-level logging.
 
 
+### Sealed channels (`sealed_channels`)
+
+A sealed channel keeps its text off the Zulip server: the relay seals
+every post, edit and topic name in the
+[zlite-relay](https://github.com/kfet/zlite-relay) wire format, opens
+everything it reads, and drops content that does not open. A `zlite-edge`
+in front of the server shows the text to your clients. Use it for a work
+relay that talks to a server you do not trust with work text. Files and
+widgets are refused there, and an owner's `:outbox_tray:` reaction
+copies one message out in plaintext to a channel you name
+(`declassify`). See [docs/sealed-channels.md](docs/sealed-channels.md).
+
 ### Session scope and cwd mode
 
 Every agent call the relay makes — `session/new`, `session/resume`,
@@ -1275,6 +1288,9 @@ logged with its turn age) and `-drain-deadline` (30s, a service stop — keep it
 - [docs/mcp-apps-design.md](docs/mcp-apps-design.md) — how MCP Apps are
   hosted outside Zulip: the link, the host shell, the bridge, and the security
   model.
+- [docs/sealed-channels.md](docs/sealed-channels.md) — sealed channels:
+  what is sealed, what is refused, declassify, and the set-up with a
+  `zlite-edge`.
 - [BACKLOG.md](BACKLOG.md) — what is deliberately not done yet, and why.
 - [internal/skills/bundle/update/SKILL.md](internal/skills/bundle/update/SKILL.md)
   — the update/reload procedure. It is **shipped in the binary**: every session

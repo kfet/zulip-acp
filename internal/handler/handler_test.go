@@ -2132,7 +2132,7 @@ func TestOutboxErrors(t *testing.T) {
 	ctx := context.Background()
 
 	// A missing outbox is the normal case and is silent.
-	if got := hh.h.uploadOutbox(ctx, t.TempDir()); got != "" {
+	if got := hh.h.uploadOutbox(ctx, journal.Key{}, t.TempDir()); got != "" {
 		t.Fatalf("missing outbox produced %q", got)
 	}
 	if hh.logged("reading outbox") {
@@ -2145,7 +2145,7 @@ func TestOutboxErrors(t *testing.T) {
 	if err := os.WriteFile(blocker, []byte("not a directory"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if got := hh.h.uploadOutbox(ctx, cwd); got != "" {
+	if got := hh.h.uploadOutbox(ctx, journal.Key{}, cwd); got != "" {
 		t.Fatalf("broken outbox produced %q", got)
 	}
 	if !hh.logged("reading outbox") {
@@ -2164,7 +2164,7 @@ func TestOutboxErrors(t *testing.T) {
 	hh.z.mu.Lock()
 	hh.z.uploadEr = errors.New("upload rejected")
 	hh.z.mu.Unlock()
-	if got := hh.h.uploadOutbox(ctx, cwd2); got != "" {
+	if got := hh.h.uploadOutbox(ctx, journal.Key{}, cwd2); got != "" {
 		t.Fatalf("failed upload produced %q", got)
 	}
 	if !hh.logged("uploading a.txt") {
@@ -2179,7 +2179,7 @@ func TestOutboxErrors(t *testing.T) {
 		t.Fatalf("chmod: %v", err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(ob, "a.txt"), 0o600) })
-	if got := hh.h.uploadOutbox(ctx, cwd2); got != "" {
+	if got := hh.h.uploadOutbox(ctx, journal.Key{}, cwd2); got != "" {
 		t.Fatalf("unreadable file produced %q", got)
 	}
 }
@@ -2198,7 +2198,7 @@ func TestOutboxRenameFailure(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(ob, sentDir, "a.txt", "child"), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if got := hh.h.uploadOutbox(context.Background(), cwd); got != "" {
+	if got := hh.h.uploadOutbox(context.Background(), journal.Key{}, cwd); got != "" {
 		t.Fatalf("rename failure produced %q", got)
 	}
 	if !hh.logged("uploading a.txt") {
@@ -2220,7 +2220,7 @@ func TestOutboxMkdirFailure(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ob, sentDir), []byte("x"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if got := hh.h.uploadOutbox(context.Background(), cwd); got != "" {
+	if got := hh.h.uploadOutbox(context.Background(), journal.Key{}, cwd); got != "" {
 		t.Fatalf("mkdir failure produced %q", got)
 	}
 }

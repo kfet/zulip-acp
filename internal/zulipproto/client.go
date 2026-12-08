@@ -561,6 +561,28 @@ func (c *Client) MoveMessage(ctx context.Context, id int64, topic, propagateMode
 	return c.do(ctx, http.MethodPatch, "/messages/"+strconv.FormatInt(id, 10), nil, form, nil)
 }
 
+// MoveAndEdit moves ONE message to another topic and replaces its
+// content in the same PATCH (propagate_mode=change_one). A sealed
+// channel needs this: the envelope binds the topic token, so the body
+// must be sealed again for the new topic in the same step. Both move
+// notices are off, as in MoveMessage.
+func (c *Client) MoveAndEdit(ctx context.Context, id int64, topic, content string) error {
+	if n := utf8.RuneCountInString(topic); n > MaxTopicLength {
+		return fmt.Errorf("zulip: topic is %d code points, over MAX_TOPIC_LENGTH %d — Zulip would truncate it silently", n, MaxTopicLength)
+	}
+	if err := checkLength(content); err != nil {
+		return err
+	}
+	form := url.Values{
+		"topic":                           {topic},
+		"content":                         {content},
+		"propagate_mode":                  {"change_one"},
+		"send_notification_to_old_thread": {"false"},
+		"send_notification_to_new_thread": {"false"},
+	}
+	return c.do(ctx, http.MethodPatch, "/messages/"+strconv.FormatInt(id, 10), nil, form, nil)
+}
+
 // MoveMessageToChannel moves a message — and, with
 // propagate_mode=change_all, the whole topic it is in — to ANOTHER
 // channel.

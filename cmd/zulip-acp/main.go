@@ -291,6 +291,25 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	sealedChans, err := cfg.ResolveSealed(streams)
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+	sealedClient, releaseKeys, err := openSealed(sealedChans, zc, me.UserID, log.Printf)
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+	defer releaseKeys()
+	// poster is what every reader and writer of conversations uses: in
+	// a sealed channel it seals and opens; elsewhere it is zc.
+	var poster interface {
+		handler.Poster
+		catchup.Source
+	} = zc
+	var sealedFn func(int64) bool
+	if sealedClient != nil {
+		poster, sealedFn = sealedClient, sealedClient.Sealed
+	}
 	ambient := cfg.ResolveAmbient(streams)
 	autotopic := cfg.ResolveAutotopic(streams)
 	routes := resolveRoutes(ctx, cfg, zc, streams, explicit, autotopic, me)
@@ -437,6 +456,9 @@ func main() {
 	degraded := cfg.Degraded()
 	logDegraded(degraded, log.Printf)
 	deleter, deleteReady, err := resolveDeleter(ctx, cfg, me)
+	if sealedClient != nil && err == nil {
+		deleter = sealedClient.Deleter(deleter)
+	}
 	if err != nil {
 		log.Fatalf("zulip-acp: %v", err)
 	}
@@ -713,7 +735,8 @@ func main() {
 	}
 
 	h, err = handler.New(handler.Config{
-		Client:             zc,
+		Client:             poster,
+		Sealed:             sealedFn,
 		UpdateDecide:       updateDecide,
 		UpdateStatus:       updateStatus,
 		Degraded:           degradedLines(degraded),
@@ -881,7 +904,7 @@ func main() {
 		// through ConvKey — the same server-side binding, one layer
 		// earlier.
 		zulipTools, err := zulipmcp.NewTools(zulipmcp.Config{
-			Client:   zc,
+			Client:   poster,
 			ConvKey:  func(k string) (journal.Key, bool) { return h.ConvKey(k) },
 			Origin:   func(k string) (journal.Parent, bool) { return h.ConvOrigin(k) },
 			Children: func(k string) ([]zulipmcp.Child, bool) { return h.ConvChildren(k) },
@@ -937,7 +960,7 @@ func main() {
 	if mark != nil {
 		onFresh = func(ctx context.Context, res zulipproto.RegisterResult) {
 			if err := catchup.Run(ctx, catchup.Config{
-				Source: zc,
+				Source: poster,
 				Store:  mark,
 				Newest: res.MaxMessageID,
 				Deliver: func(ctx context.Context, msgs []zulipproto.Message) {
@@ -970,6 +993,15 @@ func main() {
 			// dispatches messages, so a message can never be judged
 			// against a set older than the subscription event that
 			// preceded it.
+			if sealedClient != nil {
+				// Open first, so nothing past this line sees
+				// ciphertext; content that does not open is dropped.
+				var ok bool
+				if ev, ok = sealedClient.OpenEvent(ctx, ev); !ok {
+					return
+				}
+				sealedClient.Declassify(ctx, ev)
+			}
 			served.Apply(ev)
 			h.Handle(ctx, ev)
 		},

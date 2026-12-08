@@ -602,6 +602,9 @@ func (h *Handler) branchDestination(key journal.Key, named string) (int64, strin
 		// subscribed, so it can neither post there nor answer there.
 		return 0, "", fmt.Errorf("I do not serve a channel called #**%s** — I can only branch into a channel I am subscribed to", named)
 	}
+	if h.sealed(key) && id != key.StreamID {
+		return 0, "", errSealedBranch
+	}
 	name, _ := h.cfg.Channels.Name(id)
 	return id, name, nil
 }

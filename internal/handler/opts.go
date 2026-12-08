@@ -579,6 +579,10 @@ func (h *Handler) optsChips() []optsChip {
 // whatever the agent reports, so there is no such thing as a panel with
 // nothing to tap.
 func (h *Handler) postPanel(ctx context.Context, post *convPoster, body, widget string) (int64, error) {
+	if h.sealed(post.key) {
+		// A widget would reach the server in plaintext.
+		return post.Post(ctx, body)
+	}
 	id, err := post.PostWidget(ctx, body, widget)
 	if err == nil || !zulipproto.RejectedByServer(err) {
 		return id, err
