@@ -21,6 +21,11 @@ func (h *Handler) sealed(key journal.Key) bool {
 	return h.cfg.Sealed != nil && key.StreamID != 0 && h.cfg.Sealed(key.StreamID)
 }
 
+// batch reports whether key is in quiet mode: no edits in the turn.
+func (h *Handler) batch(key journal.Key) bool {
+	return h.cfg.BatchEdits || (h.cfg.QuietSealed && h.sealed(key))
+}
+
 // budget is the splitter budget for key: in a sealed channel, a message
 // must fit in one envelope.
 func (h *Handler) budget(key journal.Key) int {

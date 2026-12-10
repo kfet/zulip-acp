@@ -161,3 +161,20 @@ func TestSealedNoStatusMark(t *testing.T) {
 		t.Fatal("no status mark in a plain channel")
 	}
 }
+
+func TestSealedQuietByDefault(t *testing.T) {
+	lh := newLoopHarness(t, newAgent("ok"), sealedFour)
+	h := lh.h
+	sealedKey, plainKey := journal.Channel(4, "t"), journal.Channel(5, "t")
+	if h.batch(sealedKey) || h.batch(plainKey) {
+		t.Fatal("QuietSealed off: streaming everywhere")
+	}
+	h.cfg.QuietSealed = true
+	if !h.batch(sealedKey) || h.batch(plainKey) || h.batch(journal.DM([]int64{1, 2})) {
+		t.Fatal("QuietSealed: quiet only in the sealed channel")
+	}
+	h.cfg.QuietSealed, h.cfg.BatchEdits = false, true
+	if !h.batch(plainKey) || !h.batch(sealedKey) {
+		t.Fatal("BatchEdits: quiet everywhere")
+	}
+}

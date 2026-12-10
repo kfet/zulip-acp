@@ -777,6 +777,7 @@ func main() {
 		ZulipCallTimeout:   config.DefaultZulipCallTimeout,
 		EditInterval:       cfg.EditInterval(),
 		BatchEdits:         !cfg.GetStreamEdits(),
+		QuietSealed:        cfg.StreamEdits == nil,
 		TopicStatus:        statusMode,
 		StatusBusy:         cfg.GetStatusBusy(),
 		StatusQuestion:     cfg.GetStatusQuestion(),

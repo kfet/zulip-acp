@@ -458,8 +458,10 @@ type Config struct {
 	EditIntervalMs int `json:"edit_interval_ms,omitempty"`
 
 	// StreamEdits publishes the answer AS IT ARRIVES, by editing the
-	// relay's own message every EditInterval. Unset = true, which is
-	// the behaviour everyone has today.
+	// relay's own message every EditInterval. Unset = true, except in
+	// a sealed channel: there unset = false (quiet), because each edit
+	// is a new sealed envelope that a sealing front opens again for
+	// each client. An explicit value applies to every channel.
 	//
 	// Set it to false for "quiet" (batch) mode: nothing is edited
 	// during the turn and the whole answer is published once, when the

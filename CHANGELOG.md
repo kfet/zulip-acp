@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.92.0] - 2026-12-10
+
+### Changed
+
+- In a sealed channel, quiet mode is the default: when `stream_edits` is not set, the relay does not edit its answer during the turn there and posts it once at the end. Each edit of a sealed message is a new envelope that the sealing front must open again for each client. An explicit `stream_edits` still applies to every channel. Other channels keep streaming by default.
+
 ## [0.91.1] - 2026-12-08
 
 ### Fixed
