@@ -34,6 +34,7 @@ func (h *Handler) moveConv(oldStreamID int64, oldTopic string, newStreamID int64
 	}
 	h.rekey(journal.Channel(oldStreamID, oldTopic).Token(), journal.Channel(newStreamID, newTopic).Token())
 	h.viewsDirty()
+	h.syncLiveTitle(c.ID, newTopic)
 	return c, moved, nil
 }
 

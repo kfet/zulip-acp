@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/coder/acp-go-sdk v0.20.0
 	github.com/coder/websocket v1.8.15
-	github.com/kfet/acp-kit v0.54.2
+	github.com/kfet/acp-kit v0.55.0
 	github.com/kfet/distkit v0.1.10
 	github.com/kfet/zulip-seal v0.3.0
 	golang.org/x/image v0.31.0

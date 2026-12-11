@@ -75,6 +75,7 @@ func (h *Handler) forkBranch(ctx context.Context, origin journal.Key, msgID int6
 		}
 		return false
 	}
+	h.syncTitle(ctx, forked, child.Key.Topic)
 	h.cfg.Logf("handler: branch %s: forked session %s from %s (%s)", child.ID, forked, sid, parent.ID)
 	return true
 }

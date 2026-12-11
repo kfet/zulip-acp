@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Give each agent session its Zulip topic name as its title (ACP `session/set_title`, acp-kit v0.55.0): on the first turn, on a topic move or rename, and on `!branch`. Skipped when the agent lacks `sessionCapabilities.title`; a failure is logged and never fails a turn.
+
 ## [0.92.0] - 2026-12-10
 
 ### Changed

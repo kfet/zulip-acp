@@ -689,6 +689,12 @@ func (z *fakeZulip) count() int {
 // whatever sink the session manager installed.
 type fakeAgent struct {
 	mu sync.Mutex
+	// titleCap advertises sessionCapabilities.title; titles holds each
+	// session's title, setTitles logs SetTitle calls, titleErr fails them.
+	titleCap  bool
+	titles    map[acp.SessionId]string
+	setTitles []string
+	titleErr  error
 	// unwind, when set, holds a cancelled blocked prompt open until it
 	// is closed — the agent still unwinding after session/cancel.
 	unwind chan struct{}
@@ -884,7 +890,34 @@ func (a *fakeAgent) AvailableCommands() []client.CommandInfo {
 func (a *fakeAgent) Caps() client.Caps {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return client.Caps{Image: a.imageCap, ListSessions: !a.noResume, ResumeSession: !a.noResume, Extensions: a.exts}
+	return client.Caps{Image: a.imageCap, ListSessions: !a.noResume, ResumeSession: !a.noResume, Extensions: a.exts, SessionTitle: a.titleCap}
+}
+
+func (a *fakeAgent) SetTitle(_ context.Context, sid acp.SessionId, title string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.setTitles = append(a.setTitles, string(sid)+"="+title)
+	if a.titleErr != nil {
+		return "", a.titleErr
+	}
+	if a.titles == nil {
+		a.titles = map[acp.SessionId]string{}
+	}
+	a.titles[sid] = title
+	return title, nil
+}
+
+func (a *fakeAgent) SessionTitle(sid acp.SessionId) (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	t, ok := a.titles[sid]
+	return t, ok
+}
+
+func (a *fakeAgent) titleCalls() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string(nil), a.setTitles...)
 }
 
 // AgentInfo and SessionStats play what the agent reported over ACP.

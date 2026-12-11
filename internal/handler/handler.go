@@ -111,6 +111,11 @@ type Agent interface {
 	// ExtMethod sends an agent extension request for one session. MCP
 	// Apps use it for fir's `_fir/mcp/*` methods. See apps.go.
 	ExtMethod(ctx context.Context, sid acp.SessionId, method string, params map[string]any) (json.RawMessage, error)
+	// SetTitle names one session (ACP session/set_title). The relay
+	// gives each session its Zulip topic name. See title.go.
+	SetTitle(ctx context.Context, sid acp.SessionId, title string) (string, error)
+	// SessionTitle is the title the agent last reported for a session.
+	SessionTitle(sid acp.SessionId) (string, bool)
 }
 
 // Sessions is the subset of *state.Manager the handler uses.
@@ -700,6 +705,8 @@ type Handler struct {
 	userKeys sync.Map
 	// appPosts tracks the MCP App link posts still in flight (apps.go).
 	appPosts sync.WaitGroup
+	// titles tracks the session retitles still in flight (title.go).
+	titles sync.WaitGroup
 
 	// sawModels records that the agent has reported a non-empty model
 	// list at least once in this process. It is the difference between
@@ -1666,6 +1673,7 @@ func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string,
 	sess.Mu.Lock()
 	defer sess.Mu.Unlock()
 	h.cfg.Sessions.Touch(sess)
+	h.syncTitle(lctx, sess.SessionID, conv.Key.Topic)
 	h.applyDefaultModel(conv.ID)
 	h.convo.ApplyModel(ctx, conv.ID, sess.SessionID)
 	h.applySettings(ctx, conv.ID, sess.SessionID)
