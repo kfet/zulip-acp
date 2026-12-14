@@ -178,3 +178,140 @@ func TestSealedQuietByDefault(t *testing.T) {
 		t.Fatal("BatchEdits: quiet everywhere")
 	}
 }
+
+// msgDeleter is a delete bot that can delete one message.
+type msgDeleter struct {
+	TopicDeleter
+	err error
+	ids []int64
+}
+
+func (d *msgDeleter) DeleteMessage(_ context.Context, id int64) error {
+	d.ids = append(d.ids, id)
+	return d.err
+}
+
+// sealedAutotopic is autotopicHarness on a sealed #fleet.
+func sealedAutotopic(t *testing.T, mod func(*Config)) *harness {
+	t.Helper()
+	return newHarness(t, newAgent("ok"), func(c *Config) {
+		c.Channels = channels.New(channels.Config{Explicit: map[int64]string{4: "fleet"}, Autotopic: map[int64]string{4: "fleet"}})
+		sealedFour(c)
+		if mod != nil {
+			mod(c)
+		}
+	})
+}
+
+// TestSealedAutotopicCopies: a sealed message cannot be moved by the
+// server, so the relay posts an attributed copy in the new topic, runs
+// the conversation there, and deletes the original.
+func TestSealedAutotopicCopies(t *testing.T) {
+	hh := sealedAutotopic(t, nil)
+	hh.z.mu.Lock()
+	hh.z.next = 100
+	hh.z.bodies[1] = "the human's message"
+	hh.z.mu.Unlock()
+	hh.deliver(t, "", mention("Deploy the relay tonight"))
+
+	want := "Deploy the relay tonight"
+	if got := hh.z.moved(); len(got) != 0 {
+		t.Fatalf("moves = %v, want none in a sealed channel", got)
+	}
+	cp := hh.z.order[0]
+	if hh.z.topicOf(cp) != want || !strings.Contains(hh.z.body(cp), "**Kfet** wrote in general chat") || !strings.Contains(hh.z.body(cp), "Deploy the relay tonight") {
+		t.Fatalf("copy %d: %q in %q", cp, hh.z.body(cp), hh.z.topicOf(cp))
+	}
+	if _, ok := hh.z.bodies[1]; ok {
+		t.Fatal("the original was not deleted")
+	}
+	if got := hh.z.topicOf(hh.z.lastID()); got != want {
+		t.Fatalf("answered in topic %q, want %q", got, want)
+	}
+	if _, ok := hh.j.Lookup(journal.Channel(4, "")); ok {
+		t.Fatal("a conversation was allocated in general chat")
+	}
+	if _, ok := hh.j.Lookup(journal.Channel(4, want)); !ok {
+		t.Fatal("no conversation in the new topic")
+	}
+	// The turn anchors on the copy: it is in the topic, the original is not.
+	for _, r := range hh.z.reactAdd {
+		if strings.HasPrefix(r, "1:") {
+			t.Fatalf("reacted on the deleted original: %v", hh.z.reactAdd)
+		}
+	}
+}
+
+// TestSealedAutotopicDeleteBot: the delete bot deletes the original when
+// the relay bot may not; when neither may, a sealed pointer stays.
+func TestSealedAutotopicDeleteBot(t *testing.T) {
+	d := &msgDeleter{}
+	hh := sealedAutotopic(t, func(c *Config) { c.Deleter = d })
+	hh.z.mu.Lock()
+	hh.z.next = 100
+	hh.z.mu.Unlock()
+	hh.deliver(t, "", mention("Deploy the relay tonight"))
+	if len(d.ids) != 1 || d.ids[0] != 1 {
+		t.Fatalf("delete bot: %v", d.ids)
+	}
+	for _, id := range hh.z.order {
+		if hh.z.topicOf(id) == "" {
+			t.Fatal("pointer posted after a delete")
+		}
+	}
+
+	d2 := &msgDeleter{err: errors.New("no")}
+	hh2 := sealedAutotopic(t, func(c *Config) { c.Deleter = d2 })
+	hh2.z.mu.Lock()
+	hh2.z.next = 100
+	hh2.z.mu.Unlock()
+	hh2.deliver(t, "", mention("Deploy the relay tonight"))
+	var pointer bool
+	for _, id := range hh2.z.order {
+		if hh2.z.topicOf(id) == "" && strings.Contains(hh2.z.body(id), "Moved to topic **Deploy the relay tonight**") {
+			pointer = true
+		}
+	}
+	if !pointer || !hh2.logged("leaving a pointer") {
+		t.Fatal("no pointer left in general chat")
+	}
+}
+
+// TestSealedAutotopicFailures: a copy that cannot be posted answers in
+// general chat; a pointer that cannot be posted is logged.
+func TestSealedAutotopicFailures(t *testing.T) {
+	hh := sealedAutotopic(t, nil)
+	hh.z.sendHook = func(content string) error {
+		if strings.Contains(content, "wrote in general chat") {
+			return errors.New("refused")
+		}
+		return nil
+	}
+	hh.deliver(t, "", mention("Deploy the relay tonight"))
+	if !hh.logged("answering in general chat") {
+		t.Fatal("no fallback")
+	}
+	if _, ok := hh.j.Lookup(journal.Channel(4, "")); !ok {
+		t.Fatal("did not answer in general chat")
+	}
+
+	hh2 := sealedAutotopic(t, nil)
+	hh2.z.next = 100
+	hh2.z.sendHook = func(content string) error {
+		if strings.HasPrefix(content, "Moved to topic") {
+			return errors.New("refused")
+		}
+		return nil
+	}
+	hh2.deliver(t, "", mention("Deploy the relay tonight"))
+	if !hh2.logged("pointer to topic") {
+		t.Fatal("pointer failure not logged")
+	}
+}
+
+func TestSealedCopyFence(t *testing.T) {
+	got := sealedCopy(&zulipproto.Message{SenderName: "Ann", Content: "a\n```go\nx\n```"})
+	if !strings.Contains(got, "````quote\n") || !strings.HasSuffix(got, "\n````") {
+		t.Fatal(got)
+	}
+}

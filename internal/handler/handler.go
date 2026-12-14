@@ -185,7 +185,9 @@ type Poster interface {
 	// superseded `!opts` panel, which cannot be edited when it carries
 	// a widget, and to retract the placeholder-seeded streaming chain
 	// once the final answer has been re-posted (see
-	// Handler.repostForNotify).
+	// Handler.repostForNotify). In a sealed channel it also removes
+	// the original of a message that the autotopic move copied (see
+	// Handler.sealedMove); the realm may refuse that.
 	DeleteMessage(ctx context.Context, id int64) error
 	GetMessage(ctx context.Context, id int64) (zulipproto.Message, error)
 	// Messages reads a narrow of the realm's history. The handler uses
@@ -1165,12 +1167,12 @@ func (h *Handler) handleMessage(ctx context.Context, m *zulipproto.Message) {
 		defer h.advanceMark(m.ID)
 	}
 	if r, ok := h.route(ctx, m, nil); ok {
-		h.liveTurns.Store(r.conv.SessionKey(), m.ID)
+		h.liveTurns.Store(r.conv.SessionKey(), r.msgID)
 		ctx = origin.With(ctx, r.origin)
-		if h.interject(ctx, r, m.ID) {
+		if h.interject(ctx, r, r.msgID) {
 			return
 		}
-		h.startTurn(ctx, r.conv, r.prompt, r.addressed, m.ID)
+		h.startTurn(ctx, r.conv, r.prompt, r.addressed, r.msgID)
 	}
 }
 
@@ -1182,6 +1184,11 @@ type routed struct {
 	// origin is the triggering message, sent to the agent in _meta
 	// on every session call of the turn. See originOf.
 	origin origin.Origin
+	// msgID is the message the turn acknowledges and anchors a rename
+	// on: the triggering message, or the relay's sealed copy of it
+	// when an autotopic move in a sealed channel copied it (see
+	// sealedMove).
+	msgID int64
 }
 
 // route applies every gate to m and resolves it to a conversation and
@@ -1291,6 +1298,10 @@ func (h *Handler) route(ctx context.Context, m *zulipproto.Message, cu *catchupR
 		addressed, lobby = true, false
 	}
 
+	// anchor is the message the turn acknowledges and anchors on. It
+	// differs from m only when a sealed autotopic move copied m.
+	anchor := m.ID
+
 	// named is the topic an autotopic move generated for this message,
 	// and it is set only when the move actually happened. It is the one
 	// case where the relay knows the topic's name is a placeholder — so
@@ -1364,7 +1375,7 @@ func (h *Handler) route(ctx context.Context, m *zulipproto.Message, cu *catchupR
 		// chat — for this message only; the next one is attempted
 		// afresh.
 		before := key.Topic
-		key = h.autotopic(ctx, m, key, text)
+		key, anchor = h.autotopic(ctx, m, key, text)
 		if key.Topic != before {
 			named = key.Topic
 		}
@@ -1422,7 +1433,12 @@ func (h *Handler) route(ctx context.Context, m *zulipproto.Message, cu *catchupR
 	if h.cfg.PerUserSessions {
 		conv.User, conv.UserName = m.SenderID, m.SenderName
 	}
-	return routed{conv: conv, prompt: prompt, addressed: addressed, origin: h.originOf(m, key, h.mentioned(text))}, true
+	// The origin names the human who asked and the message that is in
+	// the topic: after a sealed autotopic copy that is the copy, because
+	// the original is deleted or left in general chat.
+	om := *m
+	om.ID = anchor
+	return routed{conv: conv, prompt: prompt, addressed: addressed, origin: h.originOf(&om, key, h.mentioned(text)), msgID: anchor}, true
 }
 
 // renameHint is the one-off instruction appended to the turn that
@@ -2335,15 +2351,16 @@ func (h *Handler) isLobby(m *zulipproto.Message) bool {
 }
 
 // autotopic moves a general-chat message into a topic named after it,
-// returning the key the conversation should be allocated under. It is
-// called only for a lobby message (see isLobby).
+// returning the key the conversation should be allocated under and the
+// id of the message the turn anchors on. It is called only for a lobby
+// message (see isLobby).
 //
 // ANY failure (realm policy, an older server, a transport error) is
-// logged and yields the original key: the relay then answers in
-// general chat exactly as it did before, and the turn is never dropped
-// for a cosmetic reason. That fallback is per-message — it must never
-// latch the feature off for the channel.
-func (h *Handler) autotopic(ctx context.Context, m *zulipproto.Message, key journal.Key, text string) journal.Key {
+// logged and yields the original key and message: the relay then
+// answers in general chat exactly as it did before, and the turn is
+// never dropped for a cosmetic reason. That fallback is per-message —
+// it must never latch the feature off for the channel.
+func (h *Handler) autotopic(ctx context.Context, m *zulipproto.Message, key journal.Key, text string) (journal.Key, int64) {
 	topic := autotopic.NameAt(h.promptText(text), h.now())
 	// A generated name is a heuristic, so two people opening general
 	// chat with "hi" would land in ONE conversation — sharing a
@@ -2352,12 +2369,21 @@ func (h *Handler) autotopic(ctx context.Context, m *zulipproto.Message, key jour
 	if _, taken := h.cfg.Journal.Lookup(journal.Channel(m.StreamID, topic)); taken {
 		topic = autotopic.Disambiguate(topic, m.ID)
 	}
+	if h.sealed(key) {
+		id, err := h.sealedMove(ctx, m, topic)
+		if err != nil {
+			h.cfg.Logf("handler: autotopic: copying message %d to sealed topic %q failed (%v) — answering in general chat", m.ID, topic, err)
+			return key, m.ID
+		}
+		h.cfg.Logf("handler: autotopic: copied message %d from general chat to sealed topic %q as message %d", m.ID, topic, id)
+		return journal.Channel(m.StreamID, topic), id
+	}
 	if err := h.cfg.Client.MoveMessage(ctx, m.ID, topic, propagateOne); err != nil {
 		h.cfg.Logf("handler: autotopic: moving message %d to topic %q failed (%v) — answering in general chat", m.ID, topic, err)
-		return key
+		return key, m.ID
 	}
 	h.cfg.Logf("handler: autotopic: moved message %d from general chat to topic %q", m.ID, topic)
-	return journal.Channel(m.StreamID, topic)
+	return journal.Channel(m.StreamID, topic), m.ID
 }
 
 // mentioned reports whether raw markdown addresses the bot. Zulip

@@ -32,6 +32,9 @@ type fake struct {
 	next    int64
 	err     error // returned by every call when set
 	sendErr error // returned by sends only
+	moveErr error // returned by MoveAndEdit only
+	delErr  error // returned by DeleteMessage only
+	deleted []int64
 	// failTopic makes Messages fail for a narrow to this topic.
 	failTopic string
 	calls     []string
@@ -86,6 +89,9 @@ func (f *fake) MoveAndEdit(_ context.Context, id int64, topic, content string) e
 	f.calls = append(f.calls, "moveedit")
 	if f.err != nil {
 		return f.err
+	}
+	if f.moveErr != nil {
+		return f.moveErr
 	}
 	m := f.msgs[id]
 	m.Topic, m.Content = topic, content
@@ -755,5 +761,113 @@ func TestLongPostIsSplit(t *testing.T) {
 	}
 	if p := parts(line); len(p) != 1 {
 		t.Fatal(len(p))
+	}
+}
+
+func (f *fake) DeleteMessage(_ context.Context, id int64) error {
+	f.deleted = append(f.deleted, id)
+	return f.delErr
+}
+
+// TestSealedTopicMove: a move of a whole topic of bot messages moves
+// each one with change_one and a new seal; the server never sees the
+// name, and the edge opens every message under the new topic.
+func TestSealedTopicMove(t *testing.T) {
+	c, f, ch, _ := setup(t, nil)
+	a, _ := c.SendMessage(ctx, sealed, "old", "one")
+	b, _ := c.SendMessage(ctx, sealed, "old", "plaintext-marker-two")
+	other, _ := c.SendMessage(ctx, sealed, "else", "three")
+	d, _ := c.SendMessage(ctx, sealed, "old", "four")
+	if err := c.MoveMessage(ctx, b, "new", "change_later"); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int64]string{a: "old", b: "new", d: "new", other: "else"} {
+		p, err := edgeOpen(t, f, ch.Ring, f.msgs[id])
+		if err != nil || p.Topic != want {
+			t.Fatalf("message %d: %v %q, want %q", id, err, p.Topic, want)
+		}
+	}
+	if err := c.MoveMessage(ctx, d, "newest", "change_all"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{b, d} {
+		m, err := c.GetMessage(ctx, id)
+		if err != nil || m.Topic != "newest" {
+			t.Fatalf("%v %+v", err, m)
+		}
+	}
+	if m, _ := c.GetMessage(ctx, a); m.Topic != "old" {
+		t.Fatalf("change_all moved another topic: %+v", m)
+	}
+	if n, ok := ch.Topics.Name(f.msgs[d].Topic); !ok || n != "newest" {
+		t.Fatal("token cache did not learn the new name")
+	}
+	e, _ := ch.Ring.Current(sealed)
+	if tok, _ := ch.Ring.Token(sealed, e, "newest"); f.msgs[d].Topic != tok {
+		t.Fatal("token is not of the current epoch")
+	}
+	for _, m := range f.list() {
+		if m.Topic == "new" || m.Topic == "newest" || strings.Contains(m.Content, "plaintext-marker") {
+			t.Fatalf("plaintext on the server: %+v", m)
+		}
+	}
+}
+
+func TestSealedTopicMoveRefused(t *testing.T) {
+	c, f, ch, _ := setup(t, nil)
+	mine, _ := c.SendMessage(ctx, sealed, "t", "x")
+	if err := c.MoveMessage(ctx, mine, "u", "change_some"); !errors.Is(err, ErrRefused) {
+		t.Fatal(err)
+	}
+	// A message from the bot's id that does not open.
+	f.next++
+	f.msgs[f.next] = zulipproto.Message{ID: f.next, SenderID: self, StreamID: sealed, Topic: f.msgs[mine].Topic, Content: "zb2.junk", Type: zulipproto.MessageTypeStream}
+	if err := c.MoveMessage(ctx, mine, "u", "change_all"); !errors.Is(err, ErrRefused) {
+		t.Fatal(err)
+	}
+	delete(f.msgs, f.next)
+	humanSays(t, f, ch.Ring, "t", "hi", "")
+	if err := c.MoveMessage(ctx, mine, "u", "change_all"); !errors.Is(err, ErrRefused) {
+		t.Fatal(err)
+	}
+	one, _ := c.SendMessage(ctx, sealed, "v", "a")
+	c.SendMessage(ctx, sealed, "v", "b")
+	defer func(n int) { moveCap = n }(moveCap)
+	moveCap = 1
+	if err := c.MoveMessage(ctx, one, "w", "change_all"); !errors.Is(err, ErrRefused) {
+		t.Fatal(err)
+	}
+	moveCap = 10
+	f.failTopic = f.msgs[one].Topic
+	if err := c.MoveMessage(ctx, one, "w", "change_all"); !errors.Is(err, errBoom) {
+		t.Fatal(err)
+	}
+	f.failTopic = ""
+	f.moveErr = errBoom
+	if err := c.MoveMessage(ctx, one, "w", "change_all"); !errors.Is(err, errBoom) {
+		t.Fatal(err)
+	}
+	for _, call := range f.calls {
+		if call == "move" {
+			t.Fatalf("a plain move reached the server: %v", f.calls)
+		}
+	}
+}
+
+func TestDeleterMessage(t *testing.T) {
+	c, _, _, _ := setup(t, nil)
+	other := newFake()
+	d := c.Deleter(other).(interface {
+		DeleteMessage(context.Context, int64) error
+	})
+	if err := d.DeleteMessage(ctx, 5); err != nil || len(other.deleted) != 1 {
+		t.Fatal(err)
+	}
+	type topicOnly struct{ TopicDeleter }
+	d = c.Deleter(topicOnly{other}).(interface {
+		DeleteMessage(context.Context, int64) error
+	})
+	if err := d.DeleteMessage(ctx, 5); err == nil {
+		t.Fatal("want error")
 	}
 }

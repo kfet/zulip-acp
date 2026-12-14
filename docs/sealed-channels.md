@@ -19,9 +19,44 @@ full design and wire forms.
 ## What the relay does in a sealed channel
 
 - **Posts, edits and topic moves are sealed.** The content and the topic
-  name go out as a `zb2.` envelope and a `t.` topic token. A move is
-  `change_one` only, with the content sealed again for the new topic, and
-  with no move notices.
+  name go out as a `zb2.` envelope and a `t.` topic token. The new topic
+  token is of the current epoch, and the topic token cache learns it.
+- **Only the relay's own messages move.** The envelope binds the topic
+  token (it is in the authenticated data), and only the sender can seal a
+  body again. A message that the server moves without a new seal does not
+  open any more. So the relay moves each of its messages with
+  `change_one`, seals its content again for the new topic, and sends no
+  move notices. A move of a whole topic (`rename_topic`) moves its
+  messages one by one, in every epoch, and only when every message in the
+  topic is the relay's own and opens (at most 200). Otherwise the relay
+  refuses it before it moves anything, and the topic keeps its name. A
+  request that fails in the middle (a network error) leaves the messages
+  already moved in the new topic; each message still opens.
+- **Autotopic copies, it does not move.** A human's message in general
+  chat cannot move (see above). The relay posts a sealed copy of it in
+  the new topic and runs the conversation there:
+
+      **Ann** wrote in general chat (copied by the relay: a sealed message can move only by its sender):
+
+  followed by the text as a quote. Then it deletes the original, with the
+  relay bot or, when that is refused, with the delete bot (`delete`
+  block). When neither may delete it, the original stays and the relay
+  posts a sealed pointer to the new topic under it. The copy and the
+  pointer are sealed like every other post.
+
+  **Attribution.** The copy has the relay as its sender of record: the
+  server, the envelope and every client see the relay, and the name in
+  the first line is only a claim that the relay makes. This is the
+  honest form. The relay cannot seal a message as the human, and a copy
+  that looked like the human's own message would claim more than any
+  party can check. Trust the copy as much as you trust the relay. When
+  the original is deleted, the copy is the only record of the text in
+  the channel.
+- **A topic that holds a human's message cannot be renamed.** The same
+  copy would put the human messages after the relay's in the new topic
+  and change the order of the conversation, so the relay refuses. A
+  topic that autotopic made holds only relay messages until a human
+  answers in it, so the rename that follows an autotopic move works.
 - **Everything that comes in is opened.** Events, `/messages` reads and
   single-message reads. **Content that does not open is dropped**: the
   relay never answers, reads back or shows plaintext from a sealed
@@ -34,8 +69,9 @@ full design and wire forms.
     left in the outbox stay there; the relay logs a count and adds a notice
     to the answer. In strict mode the system prompt tells the agent that
     files are off;
-  - a topic move of more than one message (`rename_topic`, a resolve, the
-    topic status moves), and a move of a human's message. A sealed channel
+  - a topic move of a human's message, or of a topic that holds one
+    (`rename_topic` then fails and the topic keeps its name);
+  - the topic status moves and a resolve by the relay. A sealed channel
     gets no topic status mark;
   - a move into or out of a sealed channel (archive, routes);
   - a branch out of a sealed channel into another channel (`!branch`,
@@ -118,7 +154,8 @@ What can put plaintext on the Zulip server, and what closes it:
 | Typing notice | topic token | topic token; refused elsewhere |
 | Widgets, polls | not sent | not sent |
 | Files (uploads) | refused for the channel | refused everywhere |
-| Topic moves (rename, resolve, archive, routes) | refused | refused |
+| Topic moves of the relay's own messages (autotopic copy, rename) | sealed again, current epoch | sealed again, current epoch |
+| Topic moves of a human's message; status marks, resolve, archive, routes | refused | refused |
 | Branch to another channel; `!inbox`, views, notices in another channel | sealed topics are left out | start check: all targets sealed |
 | Direct messages (conversations, owner notices, update offers) | plaintext | refused |
 | Other unsealed channels | plaintext | start check + refused |

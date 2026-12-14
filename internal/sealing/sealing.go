@@ -19,8 +19,8 @@
 //   - Content that does not open is dropped: an event is discarded, a
 //     fetched message is left out, GetMessage returns ErrUnsealed.
 //   - Nothing that would put plaintext on the server goes out: a widget,
-//     a topic move of more than one message, a move of somebody else's
-//     message, a move into or out of a sealed channel. Uploads are
+//     a topic move of somebody else's message (or of a topic that holds
+//     one), a move into or out of a sealed channel. Uploads are
 //     refused by the handler (see Handler.uploadAllowed), because an
 //     upload does not name a channel.
 package sealing
@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -541,10 +542,16 @@ func (c *Client) EditMessage(ctx context.Context, id int64, content string) erro
 	return nil
 }
 
-// MoveMessage moves one bot message in a sealed channel and seals its
-// content again for the new topic. The envelope binds the topic token,
-// and only the sender can change a body, so a move of more messages
-// (change_later, change_all) or of a human's message is refused.
+// MoveMessage moves bot messages in a sealed channel and seals the
+// content of each one again for the new topic. The envelope binds the
+// topic token, and only the sender can change a body, so a message of
+// another sender can never be moved: it would no longer open.
+//
+// change_one moves message id. change_all and change_later move the
+// messages of its topic (in every epoch) one by one, each with
+// change_one and a new seal. They are refused before anything moves
+// when the topic holds a message of another sender, a message that does
+// not open, or more than moveCap messages.
 func (c *Client) MoveMessage(ctx context.Context, id int64, topic, propagateMode string) error {
 	m, sealed, err := c.lookup(ctx, id)
 	if err != nil {
@@ -556,10 +563,70 @@ func (c *Client) MoveMessage(ctx context.Context, id int64, topic, propagateMode
 		}
 		return c.Inner.MoveMessage(ctx, id, topic, propagateMode)
 	}
-	if propagateMode != "change_one" || m.sender != c.self {
-		return fmt.Errorf("%w: topic move", ErrRefused)
+	if m.sender != c.self {
+		return fmt.Errorf("%w: topic move of another sender's message", ErrRefused)
 	}
-	token, body, err := c.seal(ctx, c.chans[m.streamID], topic, m.content)
+	ch := c.chans[m.streamID]
+	switch propagateMode {
+	case "change_one":
+		return c.reseal(ctx, ch, id, m, topic)
+	case "change_all", "change_later":
+	default:
+		return fmt.Errorf("%w: topic move mode %q", ErrRefused, propagateMode)
+	}
+	ids, err := c.ownTopic(ctx, ch, m.topic)
+	if err != nil {
+		return err
+	}
+	for _, mid := range ids {
+		if propagateMode == "change_later" && mid < id {
+			continue
+		}
+		mm, _ := c.recall(mid)
+		if err := c.reseal(ctx, ch, mid, mm, topic); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// moveCap is the most messages that one sealed topic move moves: each
+// one is a request of its own. Tests change it.
+var moveCap = 200
+
+// ownTopic returns the ids of the messages in topic, in every epoch,
+// oldest first. It fails when one is not the bot's own, does not open,
+// or there are more than moveCap. It remembers every message it returns.
+func (c *Client) ownTopic(ctx context.Context, ch *Channel, topic string) ([]int64, error) {
+	var ids []int64
+	for _, e := range ch.Ring.Epochs(ch.StreamID) {
+		t, _ := ch.Ring.Token(ch.StreamID, e, topic)
+		narrow := []zulipproto.NarrowTerm{{Operator: "channel", Operand: ch.StreamID}, {Operator: "topic", Operand: t}}
+		raw, err := c.Inner.Messages(ctx, narrow, moveCap+1, 0)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range raw {
+			if m.SenderID != c.self {
+				return nil, fmt.Errorf("%w: topic move of another sender's message", ErrRefused)
+			}
+			if !c.open(ctx, &m) || m.Topic != topic {
+				return nil, fmt.Errorf("%w: topic move of a message that does not open", ErrRefused)
+			}
+			ids = append(ids, m.ID)
+		}
+		if len(ids) > moveCap {
+			return nil, fmt.Errorf("%w: topic move of more than %d messages", ErrRefused, moveCap)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+// reseal moves bot message id (known as m) to topic with change_one and
+// its content sealed again for that topic, in the current epoch.
+func (c *Client) reseal(ctx context.Context, ch *Channel, id int64, m meta, topic string) error {
+	token, body, err := c.seal(ctx, ch, topic, m.content)
 	if err != nil {
 		return err
 	}
@@ -628,6 +695,18 @@ func (c *Client) Deleter(d TopicDeleter) TopicDeleter {
 type deleter struct {
 	c *Client
 	d TopicDeleter
+}
+
+// DeleteMessage deletes one message with the wrapped client, when it
+// can. A delete carries no text.
+func (x deleter) DeleteMessage(ctx context.Context, id int64) error {
+	d, ok := x.d.(interface {
+		DeleteMessage(ctx context.Context, id int64) error
+	})
+	if !ok {
+		return errors.New("sealing: the deleter cannot delete a message")
+	}
+	return d.DeleteMessage(ctx, id)
 }
 
 func (x deleter) DeleteTopic(ctx context.Context, streamID int64, topic string) error {

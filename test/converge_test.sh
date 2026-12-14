@@ -80,6 +80,12 @@ cat >"$W/stubs/git" <<'EOF'
 #!/bin/sh
 cat "$HOME/st/rev"
 EOF
+# uname: every fake host is Linux, whatever OS runs the test. A test that
+# needs another OS puts its own uname in the host's ~/.local/bin.
+cat >"$W/stubs/uname" <<'EOF'
+#!/bin/sh
+echo Linux
+EOF
 cat >"$W/stubs/journalctl" <<'EOF'
 #!/bin/sh
 echo "journal: stub line for $*"

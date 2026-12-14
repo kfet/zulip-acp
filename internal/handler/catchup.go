@@ -110,7 +110,7 @@ func (h *Handler) CatchUp(ctx context.Context, msgs []zulipproto.Message, maxAge
 		}
 		t.prompts = append(t.prompts, r.prompt)
 		t.origin = r.origin
-		t.lastID = m.ID
+		t.lastID = r.msgID
 		t.addressed = t.addressed || r.addressed
 	}
 	for _, l := range cu.order {
