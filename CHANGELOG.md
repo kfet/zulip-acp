@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.93.2] - 2026-12-13
+
+### Fixed
+
+- Build: `THIRD_PARTY_NOTICES.md` is generated for Linux on every host, so a release cut on macOS no longer fails CI (`x/sys/unix` vs `x/sys`). v0.93.1 has no release assets because of this.
+
 ## [0.93.1] - 2026-12-13
 
 ### Fixed

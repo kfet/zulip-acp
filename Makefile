@@ -18,7 +18,7 @@ endif
 
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-GO_LICENSES := go run github.com/google/go-licenses@v1.6.0
+GO_LICENSES := $(BINDIR)/go-licenses-v1.6.0
 COVGATE     := go tool covgate
 
 # Cross-compile matrix. Element format: <goos>-<goarch>[-<goarm>].
@@ -151,10 +151,17 @@ clean:
 # CI checkout gives every file the same timestamp, so a file rule keyed on
 # go.mod/go.sum can report "up to date" over notices that are stale for the
 # tree being released. It costs ~2s and runs in parallel with the builds.
-notices:
-	$(call RUN,generate notices,$(GO_LICENSES) report ./cmd/zulip-acp > $(NOTICE_FILE) 2>/dev/null)
+$(GO_LICENSES):
+	@mkdir -p $(BINDIR)
+	@GOBIN=$(CURDIR)/$(BINDIR) go install github.com/google/go-licenses@v1.6.0
+	@mv $(BINDIR)/go-licenses $@
 
-check-licenses:
+# GOOS is fixed: go-licenses reports the packages of the build target, and
+# they differ per OS (x/sys vs x/sys/unix). CI runs on Linux.
+notices: $(GO_LICENSES)
+	$(call RUN,generate notices,GOOS=linux GOARCH=amd64 $(GO_LICENSES) report ./cmd/zulip-acp > $(NOTICE_FILE) 2>/dev/null)
+
+check-licenses: $(GO_LICENSES)
 	$(call RUN,check licenses,$(GO_LICENSES) check ./cmd/zulip-acp --disallowed_types=forbidden,restricted 2>/dev/null)
 
 # ---------------------------------------------------------------------------

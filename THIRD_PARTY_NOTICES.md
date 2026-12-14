@@ -7,5 +7,5 @@ github.com/kfet/zulip-acp,https://github.com/kfet/zulip-acp/blob/HEAD/LICENSE,MI
 github.com/kfet/zulip-seal,https://github.com/kfet/zulip-seal/blob/v0.3.0/LICENSE,MIT
 golang.org/x/crypto,https://cs.opensource.google/go/x/crypto/+/v0.59.0:LICENSE,BSD-3-Clause
 golang.org/x/image,https://cs.opensource.google/go/x/image/+/v0.31.0:LICENSE,BSD-3-Clause
-golang.org/x/sys/unix,https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE,BSD-3-Clause
+golang.org/x/sys,https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE,BSD-3-Clause
 golang.org/x/term,https://cs.opensource.google/go/x/term/+/v0.48.0:LICENSE,BSD-3-Clause
