@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.93.1] - 2026-12-13
+
 ### Fixed
 
 - Sealed channels: autotopic works. The relay posts a sealed, attributed copy of the general-chat message in the new topic, runs the conversation there and deletes the original (relay bot, then delete bot; else it leaves a sealed pointer). `rename_topic` moves a topic of relay messages one by one, sealed again in the current epoch; a topic that holds a human message is still refused.
