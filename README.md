@@ -939,6 +939,11 @@ confirmation (and the per-message fallback), with the same arm, expiry and ident
 agent has no tool for it. Every delete is logged: who, user id, channel, topic
 and the warning message id.
 
+With an archive channel configured, a delete first moves the topic there and
+deletes it in that channel, so the delete bot must be able to access the archive
+channel too. If it cannot, the topic stays in the archive channel and the log
+says so.
+
 **Residual risk.** The agent runs as the same unix user as the relay, so it can
 read the key file. The key can only delete messages, not administer the realm.
 A self-hosted Zulip keeps deleted messages restorable for

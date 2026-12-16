@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/kfet/zulip-acp/internal/channels"
 	"github.com/kfet/zulip-acp/internal/journal"
 	"github.com/kfet/zulip-acp/internal/zulipproto"
 )
@@ -67,26 +69,129 @@ func TestArchivePreReactionFailureIsLogged(t *testing.T) {
 	}
 }
 
-// TestDeleteConfirm: :fire: on the warning ends the conversation and
-// deletes the topic; nothing is moved.
+// TestDeleteConfirm: :fire: on the warning ends the conversation,
+// moves the topic to the archive channel under its own name, and
+// deletes it there. The move clears the source channel's topic list in
+// clients that do not apply a delete_topic to it.
 func TestDeleteConfirm(t *testing.T) {
 	hh, _ := archiveHarness(t, nil)
 	conv := archiveConv(t, hh)
 	hh.deliver(t, "t", "!archive")
 	prompt, _ := hh.armed(conv.ID)
 	hh.fireTap(humanID, prompt)
-	if got := hh.z.deletedTopics(); len(got) != 1 || got[0] != "4:t" {
+	name := deleteTopicName(conv.ID)
+	if got := hh.z.deletedTopics(); len(got) != 1 || got[0] != fmt.Sprintf("%d:%s", archiveStream, name) {
 		t.Fatalf("deletes = %v", got)
 	}
-	if len(hh.z.moved()) != 0 {
-		t.Fatalf("a delete also moved: %v", hh.z.moved())
+	moves := hh.z.moved()
+	if len(moves) != 1 || !strings.HasSuffix(moves[0], fmt.Sprintf(":->%d:%s:%s", archiveStream, name, propagateAll)) {
+		t.Fatalf("moves = %v", moves)
+	}
+	if !strings.Contains(hh.z.lastBody(), "Deleted by") {
+		t.Fatalf("no closing note: %q", hh.z.lastBody())
 	}
 	if _, still := hh.armed(conv.ID); still {
 		t.Fatal("the arm survived its confirmation")
 	}
 	archiveGone(t, hh)
-	if !hh.logged("deleted") {
+	if !hh.logged("via #archive") {
 		t.Fatalf("logs = %v", hh.logs)
+	}
+}
+
+// failMove makes the move before a delete fail, so the delete happens
+// in place.
+func failMove(hh *harness) {
+	hh.z.mu.Lock()
+	hh.z.moveErr = errors.New("not allowed")
+	hh.z.mu.Unlock()
+}
+
+// TestDeleteInPlaceFallbacks: every reason the move cannot happen
+// still deletes the topic, in its own channel.
+func TestDeleteInPlaceFallbacks(t *testing.T) {
+	cases := map[string]struct {
+		tune  func(*Config)
+		setup func(*harness)
+		log   string
+	}{
+		"the move fails":     {setup: failMove, log: "deleting the topic in place"},
+		"no archive channel": {tune: func(c *Config) { c.ArchiveStreamID = 0 }, log: "deleted stream 4"},
+		"the archive channel is served": {
+			tune: func(c *Config) {
+				c.Channels = channels.New(channels.Config{Explicit: map[int64]string{4: "fleet", archiveStream: "archive"}})
+			},
+			log: "is now in the served set",
+		},
+		"the closing note cannot be posted": {
+			setup: func(hh *harness) {
+				hh.z.mu.Lock()
+				hh.z.sendErr = errors.New("boom")
+				hh.z.mu.Unlock()
+			},
+			log: "could not post the closing message",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			hh, _ := archiveHarness(t, tc.tune)
+			conv := archiveConv(t, hh)
+			if tc.setup != nil {
+				tc.setup(hh)
+			}
+			hh.h.deleteConversation(context.Background(), conv, "t", "someone", humanID, 1)
+			if got := hh.z.deletedTopics(); len(got) != 1 || got[0] != "4:t" {
+				t.Fatalf("deletes = %v", got)
+			}
+			if len(hh.z.moved()) != 0 {
+				t.Fatalf("moves = %v", hh.z.moved())
+			}
+			if !hh.logged(tc.log) {
+				t.Fatalf("logs = %v", hh.logs)
+			}
+		})
+	}
+	t.Run("the topic cannot be moved", func(t *testing.T) {
+		hh, _ := tooOldHarness(t, 30*24*time.Hour, nil)
+		conv := archiveConv(t, hh)
+		hh.h.deleteConversation(context.Background(), conv, "t", "someone", humanID, 1)
+		if got := hh.z.deletedTopics(); len(got) != 1 || got[0] != "4:t" {
+			t.Fatalf("deletes = %v", got)
+		}
+		if !hh.logged("the topic cannot be moved") {
+			t.Fatalf("logs = %v", hh.logs)
+		}
+	})
+}
+
+// TestDeleteAfterMoveFails: the topic moved but the delete failed. The
+// old topic is gone, so only the log says where the topic is.
+func TestDeleteAfterMoveFails(t *testing.T) {
+	hh, _ := archiveHarness(t, nil)
+	conv := archiveConv(t, hh)
+	hh.z.mu.Lock()
+	hh.z.topicDeleteErr = errors.New("boom")
+	hh.z.mu.Unlock()
+	hh.h.deleteConversation(context.Background(), conv, "t", "someone", humanID, 1)
+	if len(hh.z.moved()) != 1 {
+		t.Fatalf("moves = %v", hh.z.moved())
+	}
+	if !hh.logged("the topic stays in #archive") {
+		t.Fatalf("logs = %v", hh.logs)
+	}
+	if strings.Contains(hh.z.lastBody(), "failed") {
+		t.Fatalf("replied into the moved topic: %q", hh.z.lastBody())
+	}
+}
+
+// TestDeleteTopicName: the name is unique per conversation and fits
+// Zulip's 60 code point topic limit.
+func TestDeleteTopicName(t *testing.T) {
+	if got := deleteTopicName("c1"); got != "deleting c1" {
+		t.Fatalf("got %q", got)
+	}
+	if got := deleteTopicName(strings.Repeat("x", 100)); utf8.RuneCountInString(got) > 60 {
+		t.Fatalf("too long: %d", utf8.RuneCountInString(got))
 	}
 }
 
@@ -132,6 +237,7 @@ func TestDeleteUsesTheLiveTopic(t *testing.T) {
 	m.Topic = "✔ t"
 	hh.z.messages[prompt] = m
 	hh.z.mu.Unlock()
+	failMove(hh)
 	hh.fireTap(humanID, prompt)
 	if got := hh.z.deletedTopics(); len(got) != 1 || got[0] != "4:✔ t" {
 		t.Fatalf("deletes = %v", got)
@@ -187,6 +293,7 @@ func TestDeleteFailures(t *testing.T) {
 			hh.tap(humanID, own)
 			prompt, _ := hh.armed(conv.ID)
 			hh.z.mu.Lock()
+			hh.z.moveErr = errors.New("not allowed")
 			hh.z.topicDeleteErr = tc.err
 			hh.z.mu.Unlock()
 			hh.fireTap(humanID, prompt)
@@ -227,6 +334,22 @@ func TestDeleteFailures(t *testing.T) {
 			t.Fatalf("deleted a topic it no longer held: %v", hh.z.deletedTopics())
 		}
 		if !hh.logged("no longer the conversation") {
+			t.Fatalf("logs = %v", hh.logs)
+		}
+	})
+
+	t.Run("the conversation is gone and its closing note stays", func(t *testing.T) {
+		hh, _ := archiveHarness(t, nil)
+		conv := archiveConv(t, hh)
+		if _, _, _, err := hh.j.Retire(conv.Key); err != nil {
+			t.Fatal(err)
+		}
+		hh.z.mu.Lock()
+		hh.z.deleteErr = errors.New("boom")
+		hh.z.mu.Unlock()
+		gone := journal.Conv{ID: conv.ID, Key: journal.Channel(4, "nobody-here")}
+		hh.h.deleteConversation(context.Background(), gone, "nobody-here", "someone", humanID, 1)
+		if !hh.logged("could not remove the closing note") {
 			t.Fatalf("logs = %v", hh.logs)
 		}
 	})
@@ -290,6 +413,7 @@ func TestDeleteUsesTheDeleteClient(t *testing.T) {
 	conv := archiveConv(t, hh)
 	hh.tap(humanID, own)
 	prompt, _ := hh.armed(conv.ID)
+	failMove(hh)
 	hh.fireTap(humanID, prompt)
 	if len(d.got) != 1 || d.got[0] != "4:t" {
 		t.Fatalf("delete client calls = %v", d.got)
@@ -310,6 +434,7 @@ func TestDeleteClientRefused(t *testing.T) {
 	conv := archiveConv(t, hh)
 	hh.tap(humanID, own)
 	prompt, _ := hh.armed(conv.ID)
+	failMove(hh)
 	hh.fireTap(humanID, prompt)
 	if got := hh.z.lastBody(); !strings.Contains(got, "can_delete_any_message_group") {
 		t.Fatalf("reply = %q", got)

@@ -633,7 +633,14 @@ pre-adds its answers to the warning, so the user confirms with one tap:
 reaction. The relay's own pre-reactions come from the bot user and are dropped
 before any trigger runs. A delete uses the same arm, expiry and identity rules,
 and the same order — end the session, retire the conversation, then delete —
-so a streaming turn cannot re-create the topic. Zulip lets only users in
+so a streaming turn cannot re-create the topic. The relay first MOVES the topic
+to the archive channel under a name of its own (`deleting <conv-id>`, so it never
+merges into an archived topic) and deletes it there: clients apply a move's
+`update_message` events to the topic list at once, but some kept a deleted topic
+listed in its source channel. When the move cannot happen (a served archive
+channel, a topic past the move limit, a failed post or move) the topic is
+deleted in place. When the delete fails after the move, the topic stays in the
+archive channel and only the log says so: the old topic is gone. Zulip lets only users in
 `can_delete_any_message_group` call `delete_topic`. The optional `delete` config
 block names a second bot in that group; the relay builds a second client from
 its key file and uses it for this one call only, so the relay bot need not be

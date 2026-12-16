@@ -47,7 +47,8 @@
 // adds :wastebasket: and the delete emoji to that warning so the user confirms
 // with one tap. The ONLY confirmations are reactions on that warning
 // message: :wastebasket: archives, the delete emoji DELETES the topic instead
-// (POST /streams/{id}/delete_topic, sent by the separate delete bot of
+// (the topic first moves to the archive channel, see deleteConversation,
+// then POST /streams/{id}/delete_topic there, sent by the separate delete bot of
 // the `delete` config block when one is set, else by the relay bot; a
 // refusal is reported in the topic, and the conversation is already
 // ended). The delete emoji is pre-added only when a delete can succeed. It never arms anything. The
@@ -336,7 +337,7 @@ func (h *Handler) armArchive(ctx context.Context, conv journal.Conv, who string)
 func archiveHelp(del string, deleteReady bool) string {
 	confirm := "confirm with :" + archiveEmoji + ":"
 	if deleteReady {
-		confirm += ", or :" + del + ": to delete it"
+		confirm += ", or :" + del + ": to delete it for good"
 	}
 	return "- `" + command.DisplaySigil + archiveVerb + "` — end this conversation and move the topic to the archive channel (" + confirm + ")\n"
 }
@@ -556,7 +557,6 @@ func (h *Handler) archiveConversation(ctx context.Context, conv journal.Conv, wh
 		h.cfg.Logf("handler: not archiving %s: could not post the closing message (%v) — nothing was changed", conv.ID, err)
 		return
 	}
-	h.rememberOwn(conv.ID, anchor)
 
 	// 1 & 2: the turn, then the ACP session. A turn still streaming
 	// would keep posting into a topic that is about to move, and the
@@ -607,9 +607,19 @@ func topicOf(key journal.Key, m *zulipproto.Message) string {
 // The order is the archive's: end and retire FIRST, so a turn still
 // streaming cannot re-create the topic after it is gone, and only then
 // the delete.
+//
+// With an archive channel configured, the topic is first MOVED there,
+// under a name of its own (deleteTopicName), and deleted there. A
+// delete_topic emits delete_message events that some clients do not
+// apply to their topic list, so the topic stayed listed in the source
+// channel after a successful delete (user report). A move emits
+// update_message events, which clients apply at once. The own name
+// keeps the delete off any topic already in the archive channel. When
+// the move cannot happen, the topic is deleted in place.
 func (h *Handler) deleteConversation(ctx context.Context, conv journal.Conv, topic, who string, userID, warningID int64) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), archiveTimeout)
 	defer cancel()
+	anchor := h.deleteAnchor(ctx, conv, who)
 	h.endSession(ctx, conv.ID)
 	prev, existed, err := h.cfg.Journal.RetireGone(conv.Key)
 	h.viewsDirty()
@@ -620,11 +630,34 @@ func (h *Handler) deleteConversation(ctx context.Context, conv journal.Conv, top
 	}
 	if !existed {
 		h.cfg.Logf("handler: not deleting %s: it is no longer the conversation in %s", conv.ID, h.describe(conv.Key))
+		if anchor != 0 {
+			// The closing note says the topic goes; it does not.
+			if err := h.cfg.Client.DeleteMessage(ctx, anchor); err != nil {
+				h.cfg.Logf("handler: could not remove the closing note %d (%v)", anchor, err)
+			}
+		}
 		return
 	}
 	deleter := h.cfg.Deleter
 	if deleter == nil {
 		deleter = h.cfg.Client
+	}
+	if anchor != 0 {
+		moved := deleteTopicName(prev.ID)
+		err := h.cfg.Client.MoveMessageToChannel(ctx, anchor, h.cfg.ArchiveStreamID, moved, propagateAll)
+		if err == nil {
+			if err := deleter.DeleteTopic(ctx, h.cfg.ArchiveStreamID, moved); err != nil {
+				// The old topic is gone, so there is nobody to reply
+				// to: the log is the only report.
+				h.cfg.Logf("handler: deleting %s: the topic moved to #%s as %q, but delete_topic there (warning %d, confirmed by %s, user %d) failed (%v) — the conversation is ended and the topic stays in #%s; delete it by hand",
+					prev.ID, h.cfg.ArchiveChannel, moved, warningID, who, userID, err, h.cfg.ArchiveChannel)
+				return
+			}
+			h.cfg.Logf("handler: %s (user %d) deleted stream %d topic %q (%s, warning %d) via #%s: the topic is gone and the session ended; %s is untouched on disk",
+				who, userID, conv.Key.StreamID, topic, prev.ID, warningID, h.cfg.ArchiveChannel, prev.ID)
+			return
+		}
+		h.cfg.Logf("handler: deleting %s: the move to #%s failed (%v) — deleting the topic in place", prev.ID, h.cfg.ArchiveChannel, err)
 	}
 	if err := deleter.DeleteTopic(ctx, conv.Key.StreamID, topic); err != nil {
 		h.cfg.Logf("handler: deleting %s: delete_topic of stream %d topic %q (warning %d, confirmed by %s, user %d) failed (%v) — the conversation is ended but the topic stays",
@@ -634,6 +667,47 @@ func (h *Handler) deleteConversation(ctx context.Context, conv journal.Conv, top
 	}
 	h.cfg.Logf("handler: %s (user %d) deleted stream %d topic %q (%s, warning %d): the topic is gone and the session ended; %s is untouched on disk",
 		who, userID, conv.Key.StreamID, topic, prev.ID, warningID, prev.ID)
+}
+
+// deleteAnchor prepares the move before a delete: the same checks as
+// archiveConversation, then the closing note the move is addressed to.
+// It returns 0 when the topic must be deleted in place instead.
+// The note is posted while the conversation is still live, as the
+// archive's is: a turn may still add to the topic, and the move takes
+// the whole topic either way.
+func (h *Handler) deleteAnchor(ctx context.Context, conv journal.Conv, who string) int64 {
+	if !h.archiveEnabled() {
+		return 0
+	}
+	if name, served := h.cfg.Channels.Name(h.cfg.ArchiveStreamID); served {
+		h.cfg.Logf("handler: deleting %s in place: the archive channel #%s is now in the served set", conv.ID, name)
+		return 0
+	}
+	if ok, _ := h.movable(ctx, conv.Key); !ok {
+		h.cfg.Logf("handler: deleting %s in place: the topic cannot be moved", conv.ID)
+		return 0
+	}
+	post := &convPoster{client: h.cfg.Client, key: conv.Key}
+	anchor, err := post.Post(ctx, deleteNotice(who))
+	if err != nil {
+		h.cfg.Logf("handler: deleting %s in place: could not post the closing message (%v)", conv.ID, err)
+		return 0
+	}
+	return anchor
+}
+
+// deleteNotice is the closing note of a topic that moves away to be
+// deleted. Nobody should read it for long.
+func deleteNotice(who string) string {
+	return fmt.Sprintf("🔥 **Deleted by %s.** This conversation has ended and the topic is being deleted.", who)
+}
+
+// deleteTopicName is the archive-channel topic a deleted topic moves to
+// first. It is unique per conversation, so the move never merges into
+// a topic already there and the delete removes nothing else. Zulip
+// caps a topic name at 60 code points.
+func deleteTopicName(convID string) string {
+	return capRunes("deleting "+convID, 59)
 }
 
 // deleteFailed tells the topic why a confirmed delete did not happen.
