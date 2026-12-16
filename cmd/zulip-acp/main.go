@@ -598,6 +598,10 @@ func main() {
 		IdleTimeout:          cfg.IdleTimeout(),
 		SystemPromptProvider: systemPromptProvider(*configPath, cfg),
 		CwdFor:               cwdFor(cfg),
+		// Each conversation has its own cwd (convs/<key> or
+		// AgentCwd(key)), so adopting the newest unowned session there
+		// is safe: it keeps pre-v0.55.1 state and unsaved forks.
+		AdoptUnownedSessions: true,
 	})
 	if err != nil {
 		log.Fatalf("state: %v", err)

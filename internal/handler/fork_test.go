@@ -60,6 +60,37 @@ func TestBranchForksTheOriginSession(t *testing.T) {
 	if !hh.logged("forked session fork-of-sid-" + origin.ID) {
 		t.Fatalf("logs = %v", hh.logs)
 	}
+	if got := hh.s.SavedSession(child.SessionKey()); got != acp.SessionId("fork-of-sid-"+origin.ID) {
+		t.Fatalf("saved child session = %q", got)
+	}
+}
+
+// TestBranchForksTheSavedOriginSession: a reaped origin with a saved id
+// forks that id, not the newest listed session.
+func TestBranchForksTheSavedOriginSession(t *testing.T) {
+	hh := branchHarness(t)
+	origin := engagedOrigin(t, hh)
+	hh.s.mu.Lock()
+	delete(hh.s.sessions, origin.ID)
+	hh.s.mu.Unlock()
+	_ = hh.s.AdoptSession(origin.SessionKey(), "saved")
+	hh.a.listed = []client.SessionInfo{{SessionId: "newest"}}
+	hh.branch(t, "planning", "!branch rework the splitter")
+	if forks := hh.a.forked(); len(forks) != 1 || forks[0].Parent != "saved" {
+		t.Fatalf("forks = %+v", forks)
+	}
+}
+
+// TestBranchLogsAFailedAdopt: a fork that cannot be saved is logged; the
+// child still adopts it from its directory.
+func TestBranchLogsAFailedAdopt(t *testing.T) {
+	hh := branchHarness(t)
+	engagedOrigin(t, hh)
+	hh.s.adoptErr = errors.New("disk full")
+	hh.branch(t, "planning", "!branch rework the splitter")
+	if !hh.logged("saving forked session") {
+		t.Fatalf("logs = %v", hh.logs)
+	}
 }
 
 // TestBranchFromAnUnengagedTopicDoesNotFork: a human-only topic has no

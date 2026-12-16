@@ -24,14 +24,12 @@ import (
 //
 // # The cwd is the CHILD's
 //
-// The session manager finds a conversation's session by listing the
-// sessions in its directory and resuming the newest
-// (state.Manager.tryResume). So the fork is filed in the CHILD's
-// directory: that is where the child's first turn — and every relay
-// restart after it — finds it. Filed in the parent's directory, it
-// would never reach the child, and a restart would resume it as the
-// PARENT. For the same reason the agent must list and resume sessions,
-// or nothing would ever pick the fork up.
+// The fork is saved as the child's session (Sessions.AdoptSession), so
+// the child's first turn and every relay restart resume it. It is also
+// filed in the CHILD's directory: the session manager's fallback adopts
+// the newest unowned session there, so a fork that was not saved still
+// reaches the child, never the PARENT. The agent must list and resume
+// sessions, or nothing would ever pick the fork up.
 //
 // An agent respawn needs nothing here: acp-kit tracks the forked
 // session like any other and resumes it on the new process.
@@ -75,6 +73,9 @@ func (h *Handler) forkBranch(ctx context.Context, origin journal.Key, msgID int6
 		}
 		return false
 	}
+	if err := h.cfg.Sessions.AdoptSession(child.SessionKey(), forked); err != nil {
+		h.cfg.Logf("handler: branch %s: saving forked session %s failed (%v); the child adopts it from its directory", child.ID, forked, err)
+	}
 	h.syncTitle(ctx, forked, child.Key.Topic)
 	h.cfg.Logf("handler: branch %s: forked session %s from %s (%s)", child.ID, forked, sid, parent.ID)
 	return true
@@ -83,11 +84,14 @@ func (h *Handler) forkBranch(ctx context.Context, origin journal.Key, msgID int6
 // originSession names the origin conversation's agent session without
 // touching it. A live session is read from the manager. A session that
 // idle GC has reaped is found the way the manager would resume it: the
-// newest in the conversation's directory. The manager is NOT asked to
+// saved id, else the newest in the conversation's directory. The manager is NOT asked to
 // resume it — that would rebind the sink of a turn that may have just
 // started there, or open an empty session in its place.
 func (h *Handler) originSession(ctx context.Context, convID string) (acp.SessionId, error) {
 	if sid, _, live := h.cfg.Sessions.Live(convID); live {
+		return sid, nil
+	}
+	if sid := h.cfg.Sessions.SavedSession(convID); sid != "" {
 		return sid, nil
 	}
 	list, err := h.cfg.Agent.ListSessions(ctx, h.sessionCwd(convID))

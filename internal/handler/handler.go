@@ -131,6 +131,11 @@ type Sessions interface {
 	// Live reports a conversation's live session id and last use
 	// without creating a session, so `!status` never spawns one.
 	Live(key string) (sid acp.SessionId, lastUsed time.Time, ok bool)
+	// SavedSession is the session id saved for a conversation, or "".
+	SavedSession(key string) acp.SessionId
+	// AdoptSession saves sid as a conversation's session, so its next
+	// turn resumes it. A branch files its forked session this way.
+	AdoptSession(key string, sid acp.SessionId) error
 }
 
 // ChannelSet is the relay's channel allowlist: it answers Name for a

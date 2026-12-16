@@ -1047,6 +1047,8 @@ type fakeSessions struct {
 	pending  string
 	cancels  []string
 	lastUsed time.Time
+	adopted  map[string]acp.SessionId
+	adoptErr error
 }
 
 func newSessions(t *testing.T, a *fakeAgent) *fakeSessions {
@@ -1097,6 +1099,25 @@ func (s *fakeSessions) Live(key string) (acp.SessionId, time.Time, bool) {
 }
 
 func (s *fakeSessions) StateDir() string { return s.dir }
+
+func (s *fakeSessions) SavedSession(key string) acp.SessionId {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.adopted[key]
+}
+
+func (s *fakeSessions) AdoptSession(key string, sid acp.SessionId) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.adoptErr != nil {
+		return s.adoptErr
+	}
+	if s.adopted == nil {
+		s.adopted = map[string]acp.SessionId{}
+	}
+	s.adopted[key] = sid
+	return nil
+}
 
 func (s *fakeSessions) Cancel(_ context.Context, key string) {
 	s.mu.Lock()
