@@ -571,11 +571,13 @@ func main() {
 	// this fixes. It is also best-effort: on failure the list still
 	// fills on the first real session, exactly as it did before.
 	//
-	// The probe opens a throwaway session in a temp dir and drops its
-	// sink. ACP has no session/delete, so that session stays idle in
-	// the agent for the agent's lifetime. That cost is accepted and is
-	// already paid by poe-acp and slack-acp; do not "optimise" it away
-	// by skipping the probe.
+	// When the agent advertises session options, the probe asks
+	// session/options and creates no session. Otherwise it opens a
+	// throwaway session in a temp dir and drops its sink. ACP has no
+	// session/delete, so that session stays idle in the agent for the
+	// agent's lifetime. That cost is accepted and is already paid by
+	// poe-acp and slack-acp; do not "optimise" it away by skipping the
+	// probe.
 	var probed probe.Tracker
 	go func() {
 		if err := probe.Models(ctx, probe.Config{

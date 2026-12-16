@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Dependency: acp-kit v0.55.0 to v0.57.0. On restart, a topic resumes the ACP session that it last used (saved id), not the newest session for its cwd. When the agent supports ACP session options, the model probe uses `session/options` and creates no session.
+
 ## [0.93.2] - 2026-12-13
 
 ### Fixed
