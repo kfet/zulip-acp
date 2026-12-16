@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.94.1] - 2026-12-15
+
 ### Fixed
 
 - A confirmed delete now moves the topic to the archive channel first and deletes it there, so the topic leaves the source channel's topic list at once. If the move cannot happen, the topic is deleted in place.
