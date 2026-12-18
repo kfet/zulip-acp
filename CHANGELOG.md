@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.94.2] - 2026-12-18
+
 ### Changed
 
 - Quiet mode is now the default: `stream_edits` unset means `false` in every channel. Set `"stream_edits": true` to stream. Streaming edits make the web and desktop clients re-render, and the message visibly blinks.
