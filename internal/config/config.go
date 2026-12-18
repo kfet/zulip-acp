@@ -458,16 +458,15 @@ type Config struct {
 	EditIntervalMs int `json:"edit_interval_ms,omitempty"`
 
 	// StreamEdits publishes the answer AS IT ARRIVES, by editing the
-	// relay's own message every EditInterval. Unset = true, except in
-	// a sealed channel: there unset = false (quiet), because each edit
-	// is a new sealed envelope that a sealing front opens again for
-	// each client. An explicit value applies to every channel.
+	// relay's own message every EditInterval. Unset = false: "quiet"
+	// (batch) mode, in every channel. Set it to true to stream.
 	//
-	// Set it to false for "quiet" (batch) mode: nothing is edited
-	// during the turn and the whole answer is published once, when the
-	// turn closes. The web and desktop clients re-render a message on
-	// every edit, so a long turn visibly flickers; quiet mode trades
-	// live streaming for a still screen.
+	// In quiet mode nothing is edited during the turn and the whole
+	// answer is published once, when the turn closes. The web and
+	// desktop clients re-render a message on every edit, so a streamed
+	// turn visibly blinks; quiet mode trades live streaming for a still
+	// screen. In a sealed channel each edit is also a new sealed
+	// envelope that a sealing front opens again for each client.
 	//
 	// EditIntervalMs is then unused: there is no coalescing tick left
 	// to set the period of.
@@ -505,7 +504,8 @@ type Config struct {
 	// SpinnerIntervalMs animates the "Thinking…" placeholder until the
 	// first chunk of the answer replaces it.
 	//
-	// Unset = 900ms when StreamEdits is on, and 0 when it is off. An
+	// Unset = 0 when StreamEdits is off (the default), and 900ms when
+	// it is set to true. An
 	// explicit 0 means DO NOT ANIMATE: the placeholder is posted once
 	// and never edited again — no spinner goroutine is started at all.
 	// An explicit positive value is honoured in quiet mode too, which
@@ -1130,9 +1130,9 @@ func (c *Config) EditInterval() time.Duration {
 
 // GetStreamEdits reports whether the answer is published as it
 // arrives (streaming edits) rather than once at the end of the turn.
-// Unset means true.
+// Unset means false (quiet mode).
 func (c *Config) GetStreamEdits() bool {
-	return c.StreamEdits == nil || *c.StreamEdits
+	return c.StreamEdits != nil && *c.StreamEdits
 }
 
 // SpinnerInterval returns the placeholder animation period, or 0 for

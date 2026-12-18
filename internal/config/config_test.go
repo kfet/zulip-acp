@@ -212,7 +212,8 @@ func TestDefaults(t *testing.T) {
 		t.Fatalf("budget = %d", c.Budget())
 	}
 	if c.IdleTimeout() != DefaultIdleTimeout || c.NoProgressTimeout() != DefaultNoProgressTimeout ||
-		c.EditInterval() != DefaultEditInterval || c.SpinnerInterval() != DefaultSpinnerInterval {
+		c.EditInterval() != DefaultEditInterval || c.SpinnerInterval() != 0 ||
+		(&Config{StreamEdits: boolPtr(true)}).SpinnerInterval() != DefaultSpinnerInterval {
 		t.Fatal("duration defaults not applied")
 	}
 	// Unset means the 2h default; negative disables; the drain
@@ -226,8 +227,8 @@ func TestDefaults(t *testing.T) {
 	if (&Config{ReloadDrainSeconds: 90}).ReloadDrain() != 90*time.Second {
 		t.Fatal("reload_drain_seconds not applied")
 	}
-	if !c.GetStreamEdits() {
-		t.Fatal("streaming edits must be the default")
+	if c.GetStreamEdits() {
+		t.Fatal("quiet mode must be the default")
 	}
 	if c.GetTopicStatus() != TopicStatusEmoji {
 		t.Fatal("the emoji topic status must be the default")
@@ -500,12 +501,12 @@ func TestQuietMode(t *testing.T) {
 		stream bool
 		spin   time.Duration
 	}{
-		{"unset", `{}`, true, DefaultSpinnerInterval},
+		{"unset is quiet", `{}`, false, 0},
 		{"explicit stream_edits true", `{"stream_edits":true}`, true, DefaultSpinnerInterval},
 		{"quiet turns the spinner off", `{"stream_edits":false}`, false, 0},
 		{"quiet honours an explicit spinner", `{"stream_edits":false,"spinner_interval_ms":2000}`, false, 2 * time.Second},
-		{"explicit zero disables the spinner", `{"spinner_interval_ms":0}`, true, 0},
-		{"explicit spinner period", `{"spinner_interval_ms":1500}`, true, 1500 * time.Millisecond},
+		{"explicit zero disables the spinner", `{"stream_edits":true,"spinner_interval_ms":0}`, true, 0},
+		{"explicit spinner period", `{"spinner_interval_ms":1500}`, false, 1500 * time.Millisecond},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

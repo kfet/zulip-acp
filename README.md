@@ -497,9 +497,9 @@ omitted only when `"dms": true` makes it a DM-only relay).
 | `topic_status` | `"emoji"` | show in the topic list where agent work is live. `"emoji"`: put `status_busy` in front of the topic name while a turn runs and `status_question` while the topic's state is `needs_you` (see *Topic state and `!inbox`*); an idle topic has no prefix, and a pending schedule shows none. A plain topic move posts no notice and keeps every user's follow setting. `"resolve"`: the old behaviour — resolve an idle topic (✔) and unresolve it while a turn runs or a schedule is pending; Zulip posts a "marked as resolved" notice for each resolve, and no API flag suppresses it. `"off"` (or `false`): leave topic names alone. `true` means the default. Both modes need the realm's permission to move topics |
 | `status_busy` | `"⧗"` | `"emoji"` mode glyph of a topic with a turn running (U+29D7 BLACK HOURGLASS). Literal Unicode, 1–4 characters, no spaces |
 | `status_question` | `"⁇"` | `"emoji"` mode glyph of a topic that waits for the user (U+2047 DOUBLE QUESTION MARK). The defaults are monochrome: they have no emoji presentation, so web and mobile draw them in the text colour |
-| `stream_edits` | `true` (`false` in a sealed channel) | publish the answer as it arrives. `false` = **quiet mode**: no intra-turn edits, no `Thinking…` placeholder, one message and one push carrying the answer; liveness is the typing indicator. See below |
+| `stream_edits` | `false` | `true` = publish the answer as it arrives. `false` (default) = **quiet mode**: no intra-turn edits, no `Thinking…` placeholder, one message and one push carrying the answer; liveness is the typing indicator. See below |
 | `react_settle_ms` | `200` | pause after the echo of the relay's own message before it pre-adds reactions; `0` disables. The macOS client drops reactions that arrive a few ms after the message |
-| `spinner_interval_ms` | `900` (`0` in quiet mode) | animation period of the `Thinking...` placeholder; `0` posts it once and never edits it. Streaming mode only |
+| `spinner_interval_ms` | `0` (`900` when `stream_edits` is `true`) | animation period of the `Thinking...` placeholder; `0` posts it once and never edits it. Streaming mode only |
 | `ack_emoji` | `eyes` | bare emoji name (no colons) reacted onto a message while its turn runs; `""` disables |
 | `widgets` | `false` | the realm runs the zulip-lite widgets patch: the system prompt tells the agent it can post live HTML widgets and MCP Apps, and the bundled `widgets` skill is listed. See below |
 | `reactions` | `true` | deliver emoji reactions (added **and** removed) into the owning conversation as one coalesced ambient turn. See below |
@@ -565,7 +565,7 @@ client, and again on the phone. A long streamed turn therefore *flickers*, and
 the placeholder that makes streaming work costs a push notification of its own.
 Two knobs cut how often the relay edits its own message:
 
-- `"stream_edits": false` — **quiet mode**. No intra-turn edits at all, and **no
+- `"stream_edits": false` (the default) — **quiet mode**. Set `true` to stream. No intra-turn edits at all, and **no
   `Thinking…` placeholder**: the answer accumulates in memory and the whole
   thing is published once, as a single new message, when the turn closes. You
   lose live streaming; you gain a still screen and **one** push notification,

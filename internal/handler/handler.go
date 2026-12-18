@@ -311,11 +311,6 @@ type Config struct {
 	// notification the user gets carries the real answer. Liveness
 	// comes from the typing indicator instead — see typing.go.
 	BatchEdits bool
-	// QuietSealed makes BatchEdits the mode of every conversation in a
-	// sealed channel. It is set when the operator did not choose a
-	// mode: each edit of a sealed message is a new envelope, and a
-	// sealing front (the edge) opens it again for each client.
-	QuietSealed bool
 	// TopicStatus picks how a channel topic shows whether agent work is
 	// live in it: off, Zulip's resolve mark, or a glyph prefix. See
 	// topicstatus.go.
@@ -1723,7 +1718,7 @@ func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string,
 		blocks = append([]acp.ContentBlock{acp.TextBlock(text + note)}, extra...)
 	}
 
-	if !h.batch(conv.Key) {
+	if !h.cfg.BatchEdits {
 		// Arm the "still writing" marker for the whole turn. It costs
 		// nothing until the first chunk lands and is dropped by
 		// split.Close, where the status footer takes its place — so
@@ -2639,7 +2634,7 @@ func watchdogLoop(ctx context.Context, split *rollover.Splitter, tick <-chan tim
 // typed reports that the caller already raised the typing indicator,
 // so quiet mode must not start a second one.
 func (h *Handler) showWorking(turnCtx, workCtx context.Context, conv journal.Conv, split *rollover.Splitter, sink *streamingSink, typed bool) {
-	if h.batch(conv.Key) {
+	if h.cfg.BatchEdits {
 		if !typed {
 			h.startTyping(workCtx, conv.Key)
 		}
