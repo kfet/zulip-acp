@@ -38,7 +38,7 @@ func TestQueueSwapOverlapIsLossless(t *testing.T) {
 	}
 
 	// The outgoing queue: the one an image inherits and cannot resume.
-	old, err := c.Register(ctx, []string{zulipproto.EventMessage}, nil, 0)
+	old, err := c.Register(ctx, []string{zulipproto.EventMessage}, nil, false, 0)
 	if err != nil {
 		t.Fatalf("register old queue: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestQueueSwapOverlapIsLossless(t *testing.T) {
 
 	// Step 1 of the swap: the replacement is registered while the old
 	// queue is still alive.
-	fresh, err := c.Register(ctx, []string{zulipproto.EventMessage, zulipproto.EventReaction}, nil, 0)
+	fresh, err := c.Register(ctx, []string{zulipproto.EventMessage, zulipproto.EventReaction}, nil, false, 0)
 	if err != nil {
 		t.Fatalf("register replacement: %v", err)
 	}

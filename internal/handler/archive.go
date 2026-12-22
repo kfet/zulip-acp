@@ -298,7 +298,7 @@ func (h *Handler) armArchive(ctx context.Context, conv journal.Conv, who string)
 	// confirmation for a move the realm will refuse is the same trap
 	// this file exists to avoid, one step earlier: the user taps twice
 	// and is told no at the end.
-	if ok, why := h.movable(ctx, conv.Key); !ok {
+	if ok, why := h.movable(ctx, conv.Key, false); !ok {
 		h.reply(ctx, conv.Key, why)
 		return
 	}
@@ -465,7 +465,7 @@ func (h *Handler) dropArchiveArm(convID string) {
 // "Cannot tell" is a refusal, exactly as it is at startup. A probe
 // that errors is not evidence that the move would work, and the
 // failure it would let through is the destructive one.
-func (h *Handler) movable(ctx context.Context, key journal.Key) (bool, string) {
+func (h *Handler) movable(ctx context.Context, key journal.Key, restore bool) (bool, string) {
 	policy := zulipproto.MovePolicy{Allowed: true, Limit: h.cfg.ArchiveMoveLimit}
 	if policy.Limit <= 0 {
 		// No limit applies to this bot: every topic is movable however
@@ -475,19 +475,28 @@ func (h *Handler) movable(ctx context.Context, key journal.Key) (bool, string) {
 	}
 	oldest, ok, err := h.cfg.Client.OldestMessage(ctx, zulipproto.TopicNarrow(key.StreamID, key.Topic))
 	if err != nil {
-		h.cfg.Logf("handler: not archiving %s: could not read the oldest message in the topic to check the move time limit (%v)", h.describe(key), err)
+		h.cfg.Logf("handler: not moving %s: could not read the oldest message in the topic to check the move time limit (%v)", h.describe(key), err)
 		return false, "I could not check whether this topic is still young enough for me to move it, so I have not touched it. Try again, or move the topic by hand."
 	}
 	if !ok {
-		h.cfg.Logf("handler: not archiving %s: the topic reads as empty, so there is nothing to anchor a move to", h.describe(key))
+		h.cfg.Logf("handler: not moving %s: the topic reads as empty, so there is nothing to anchor a move to", h.describe(key))
 		return false, "I could not find any message in this topic to move, so I have not touched it."
 	}
 	if !policy.TooOld(time.Unix(oldest.Timestamp, 0), h.now()) {
 		return true, ""
 	}
-	h.cfg.Logf("handler: not archiving %s: its oldest message (%d) is older than the realm's %s move limit — refusing before anything is changed",
+	h.cfg.Logf("handler: not moving %s: its oldest message (%d) is older than the realm's %s move limit — refusing before anything is changed",
 		h.describe(key), oldest.ID, policy.Limit)
+	if restore {
+		return false, restoreTooOld(policy.Limit)
+	}
 	return false, archiveTooOld(policy.Limit)
+}
+
+// restoreTooOld is archiveTooOld for a restore.
+func restoreTooOld(limit time.Duration) string {
+	return fmt.Sprintf("I cannot restore this topic: it reaches back further than %s, and this realm only lets me move messages sent within that window. **Nothing was changed.** Move the topic back by hand.",
+		humanLimit(limit))
 }
 
 // archiveTooOld explains a refusal the user can actually act on: the
@@ -540,7 +549,7 @@ func (h *Handler) archiveConversation(ctx context.Context, conv journal.Conv, wh
 	// confirmation TTL is enough for the oldest message to cross the
 	// limit, and this is the last moment at which a refusal is still
 	// free: everything below either posts, ends or retires something.
-	if ok, why := h.movable(ctx, conv.Key); !ok {
+	if ok, why := h.movable(ctx, conv.Key, false); !ok {
 		h.reply(ctx, conv.Key, why)
 		return
 	}
@@ -588,6 +597,14 @@ func (h *Handler) archiveConversation(ctx context.Context, conv journal.Conv, wh
 		h.reply(ctx, conv.Key, fmt.Sprintf("I ended this conversation, but moving the topic to #%s failed (%v). The messages are all still here; move the topic by hand, or just leave it — the next message starts a fresh conversation.",
 			h.cfg.ArchiveChannel, err))
 		return
+	}
+	// The record `!restore` reads to move the topic back.
+	at := topic
+	if at == "" {
+		at = conv.Key.Topic
+	}
+	if err := h.cfg.Journal.SetArchived(prev.ID, &journal.Place{StreamID: h.cfg.ArchiveStreamID, Topic: at}); err != nil {
+		h.cfg.Logf("handler: archived %s, but recording where it went failed (%v) — `!restore` may not find it", prev.ID, err)
 	}
 	h.cfg.Logf("handler: %s archived %s (%s): the topic moved to #%s and the session ended; %s is untouched on disk",
 		who, h.describe(conv.Key), prev.ID, h.cfg.ArchiveChannel, prev.ID)
@@ -683,7 +700,7 @@ func (h *Handler) deleteAnchor(ctx context.Context, conv journal.Conv, who strin
 		h.cfg.Logf("handler: deleting %s in place: the archive channel #%s is now in the served set", conv.ID, name)
 		return 0
 	}
-	if ok, _ := h.movable(ctx, conv.Key); !ok {
+	if ok, _ := h.movable(ctx, conv.Key, false); !ok {
 		h.cfg.Logf("handler: deleting %s in place: the topic cannot be moved", conv.ID)
 		return 0
 	}
@@ -778,8 +795,8 @@ func archiveWarning(who, channel, del string, deleteReady bool) string {
 // archive.
 func archiveNotice(who, channel string) string {
 	return fmt.Sprintf("🗑️ **Archived by %s.** This conversation has ended and the topic is moving to **#%s**; I do not answer there.\n\n"+
-		"Nothing was deleted. Move the topic back to bring the messages home — a fresh conversation starts on the next message either way.",
-		who, channel)
+		"Nothing was deleted. Type `%s%s` in the topic there, or react :%s: to any of its messages, to bring it home — a fresh conversation starts on the next message either way.",
+		who, channel, command.DisplaySigil, restoreVerb, restoreEmoji)
 }
 
 // inOwnTail reports whether msgID is a relay message with no human

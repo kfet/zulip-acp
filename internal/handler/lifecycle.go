@@ -41,7 +41,7 @@ func (h *Handler) runLifecycle(ctx context.Context) {
 		if _, skip := h.tooOld.Load(c.ID); skip || h.recentInTopic(ctx, c.Key, now.Add(-r.Idle)) {
 			continue
 		}
-		if ok, _ := h.movable(ctx, c.Key); !ok {
+		if ok, _ := h.movable(ctx, c.Key, false); !ok {
 			h.tooOld.Store(c.ID, true)
 			h.cfg.Logf("handler: lifecycle skips %s: I cannot move it (see above); it stays", h.describe(c.Key))
 			continue

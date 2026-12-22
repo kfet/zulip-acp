@@ -455,6 +455,14 @@ func main() {
 	// taps :wastebasket: would mean a warning posted for an action the
 	// relay cannot perform.
 	archiveID, archiveName, archiveLimit := resolveArchive(ctx, cfg, zc, streams, served, me)
+	// `!restore` is typed in the archive channel, so the queue must
+	// carry it: no narrow, and all_public_streams for a public channel.
+	allPublic := false
+	if archiveID != 0 {
+		narrow = nil
+		allPublic = archivePublic(streams, archiveID)
+		log.Printf("zulip-acp: the event queue reads #%s for !restore (all_public_streams=%t); every other message there is ignored", archiveName, allPublic)
+	}
 	views, notifies := resolveViews(cfg, streams, served)
 	// Strict mode: refuse to start unless every channel served and
 	// every channel posted to is sealed.
@@ -994,6 +1002,7 @@ func main() {
 		Client:             zc,
 		EventTypes:         eventTypes,
 		Narrow:             narrow,
+		AllPublicStreams:   allPublic,
 		OnRegister:         onRegister,
 		OnFreshRegister:    onFresh,
 		Handoff:            handoff,

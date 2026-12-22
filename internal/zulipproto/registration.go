@@ -2,6 +2,7 @@ package zulipproto
 
 import (
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -31,6 +32,10 @@ import (
 type Registration struct {
 	EventTypes []string    `json:"event_types"`
 	Narrow     [][2]string `json:"narrow"`
+	// AllPublicStreams is the /register flag that delivers the message
+	// events of every public channel. Omitted when false, so a
+	// fingerprint recorded before the field existed still matches.
+	AllPublicStreams bool `json:"all_public_streams,omitempty"`
 }
 
 // RegistrationFingerprint renders a queue registration as canonical
@@ -43,7 +48,13 @@ type Registration struct {
 // the cost of a false negative here is real, if small (see
 // docs/graceful-reload.md).
 func RegistrationFingerprint(eventTypes []string, narrow [][2]string) string {
-	r := Registration{EventTypes: []string{}, Narrow: [][2]string{}}
+	return RegistrationFingerprintPublic(eventTypes, narrow, false)
+}
+
+// RegistrationFingerprintPublic is RegistrationFingerprint for a queue
+// that may also ask for all_public_streams.
+func RegistrationFingerprintPublic(eventTypes []string, narrow [][2]string, allPublic bool) string {
+	r := Registration{EventTypes: []string{}, Narrow: [][2]string{}, AllPublicStreams: allPublic}
 	r.EventTypes = append(r.EventTypes, eventTypes...)
 	sort.Strings(r.EventTypes)
 	r.Narrow = append(r.Narrow, narrow...)
@@ -84,6 +95,9 @@ func DescribeRegistrationChange(old, want string) string {
 	}
 	if RegistrationFingerprint(nil, o.Narrow) != RegistrationFingerprint(nil, w.Narrow) {
 		parts = append(parts, "narrow "+narrowLabel(o.Narrow)+" → "+narrowLabel(w.Narrow))
+	}
+	if o.AllPublicStreams != w.AllPublicStreams {
+		parts = append(parts, fmt.Sprintf("all_public_streams %t → %t", o.AllPublicStreams, w.AllPublicStreams))
 	}
 	if len(parts) == 0 {
 		// Same content, different bytes — only reachable if the

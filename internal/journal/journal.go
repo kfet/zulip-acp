@@ -395,11 +395,24 @@ type Conv struct {
 	// through SetTail without hitting "unknown conversation". Absent
 	// in a pre-!new journal, so no version bump is needed.
 	Retired bool `json:"retired,omitempty"`
+	// Archived is where the archive control moved the topic, or nil.
+	// Key keeps the place it came from, so the pair is what `!restore`
+	// needs to move it back. Set only on a retired conversation. A
+	// restore sets the zero Place: the topic is in no archive, and the
+	// conversation is no fallback candidate either. Absent in an older
+	// journal: see Journal.Archived for that case.
+	Archived *Place `json:"archived,omitempty"`
 	// Created is when the relay minted the conversation, in Unix
 	// milliseconds, or 0 for one minted before the field existed. It is
 	// what decides between two sidecars that claim one key when the
 	// journal is rebuilt (see adoptSidecars).
 	Created int64 `json:"created,omitempty"`
+}
+
+// Place is one channel topic.
+type Place struct {
+	StreamID int64  `json:"stream_id"`
+	Topic    string `json:"topic"`
 }
 
 // nowMillis is the clock for Conv.Created; tests replace it.
@@ -955,6 +968,64 @@ func (j *Journal) SetLastOwn(convID string, msgID int64) error {
 	prev := c.LastOwnID
 	c.LastOwnID = msgID
 	return j.commit(func() { c.LastOwnID = prev })
+}
+
+// SetArchived records where the topic of a conversation was archived
+// to. The zero Place marks it restored.
+func (j *Journal) SetArchived(convID string, p *Place) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	c, ok := j.byID[convID]
+	if !ok {
+		return fmt.Errorf("journal: unknown conversation %q", convID)
+	}
+	prev := c.Archived
+	c.Archived = p
+	return j.commit(func() { c.Archived = prev })
+}
+
+// Archived finds the retired conversation whose topic is now at
+// (streamID, topic) in the archive channel. Its Key is the place the
+// topic came from.
+//
+// A conversation archived before Conv.Archived existed has no record.
+// For it, Archived falls back to the retired conversations of the same
+// topic name in other channels, and answers only when all of them
+// came from ONE channel; legacy is then true. Two candidate channels
+// are a guess, and a restore must not guess.
+func (j *Journal) Archived(streamID int64, topic string) (c Conv, legacy, ok bool) {
+	same := func(a, b string) bool { return strings.EqualFold(BaseTopic(a), BaseTopic(b)) }
+	newer := func(a, b *Conv) bool {
+		return b == nil || a.Created > b.Created || (a.Created == b.Created && a.ID > b.ID)
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var exact, old *Conv
+	streams := map[int64]bool{}
+	for _, x := range j.byID {
+		if !x.Retired || x.Key.IsDM() {
+			continue
+		}
+		if x.Archived != nil {
+			if x.Archived.StreamID == streamID && same(x.Archived.Topic, topic) && newer(x, exact) {
+				exact = x
+			}
+			continue
+		}
+		if x.Key.StreamID != streamID && same(x.Key.Topic, topic) {
+			streams[x.Key.StreamID] = true
+			if newer(x, old) {
+				old = x
+			}
+		}
+	}
+	switch {
+	case exact != nil:
+		return *exact, false, true
+	case len(streams) == 1:
+		return *old, true, true
+	}
+	return Conv{}, false, false
 }
 
 // MaxLeafBytes bounds Turn.Leaf. The id comes from the agent, and the

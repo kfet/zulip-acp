@@ -653,6 +653,24 @@ from anyone but `update_owner_ids` deletes nothing and leaves the arm. Both entr
 points arm the same state and run the same code — there is one destructive
 path, not two.
 
+#### Restoring (`!restore`)
+
+`!restore` (`!revive`, `!unarchive`) or `:recycle:` on any message of an
+archived topic moves it back, whole, to the channel it came from, and posts
+"♻️ Restored by …" in it first so the notice travels with the topic. Both work
+only in the archive channel; every other message there is ignored. To see them,
+the event queue is not narrowed while archiving is on, and it asks for
+`all_public_streams` when the archive channel is public (the bot is not
+subscribed to it). The archive records the destination on the retired
+conversation (`Conv.Archived`); its key is the origin. A topic archived before
+that record existed falls back to the retired conversations of the same name,
+and only when they all came from one channel — the old archive notice never
+named the origin. The old session is not resumed: a fresh conversation is
+minted at the restored key. When the destination already has a topic of that
+name, the move would merge them for good, so the relay asks first: `:recycle:`
+on its warning confirms, within the archive's TTL. See
+`internal/handler/restore.go`.
+
 #### Why a move, and why to a channel we do not serve
 
 Archiving is `PATCH /messages/{id}` with `stream_id` and

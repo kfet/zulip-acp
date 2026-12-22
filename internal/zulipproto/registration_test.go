@@ -99,3 +99,17 @@ func TestDescribeRegistrationChange(t *testing.T) {
 		t.Fatalf("narrow diff = %q", got)
 	}
 }
+
+func TestAllPublicStreamsIsPartOfTheFingerprint(t *testing.T) {
+	plain := RegistrationFingerprint([]string{"message"}, nil)
+	pub := RegistrationFingerprintPublic([]string{"message"}, nil, true)
+	if plain == pub {
+		t.Fatal("all_public_streams must change the fingerprint")
+	}
+	if plain != RegistrationFingerprintPublic([]string{"message"}, nil, false) {
+		t.Fatal("a false flag must keep the old fingerprint")
+	}
+	if got := DescribeRegistrationChange(plain, pub); got != "all_public_streams false → true" {
+		t.Fatalf("describe = %q", got)
+	}
+}

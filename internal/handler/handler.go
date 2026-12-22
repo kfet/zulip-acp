@@ -809,6 +809,10 @@ type Handler struct {
 	// archiveHinted is when each conversation last got the "react on
 	// the last message" hint. Guarded by archiveMu.
 	archiveHinted map[string]time.Time
+	// restorePending holds the armed merge confirmations of
+	// `!restore`, by warning message id. See restore.go.
+	restoreMu      sync.Mutex
+	restorePending map[int64]pendingRestore
 
 	// quickConfirms maps a switch confirmation the relay posted to the
 	// model it names, so a sweep emoji on it knows what to sweep.
@@ -896,6 +900,7 @@ func New(cfg Config) (*Handler, error) {
 		archivePending: map[string]*pendingArchive{},
 		lastWarning:    map[string]int64{},
 		archiveHinted:  map[string]time.Time{},
+		restorePending: map[int64]pendingRestore{},
 		ownEcho:        newOwnEcho(),
 		quickConfirms:  newMsgIndex(reactionIndexSize),
 		reactPending:   map[string]*reactionBatch{},
@@ -1265,6 +1270,11 @@ func (h *Handler) route(ctx context.Context, m *zulipproto.Message, cu *catchupR
 		// in no channel, so there is nothing here to measure it
 		// against; AllowedUsers below is what gates it.
 		if _, ok := h.cfg.Channels.Name(m.StreamID); !ok {
+			// The archive channel is not served, but `!restore` is
+			// typed there. A catch-up never runs it, as no command.
+			if cu == nil && h.inArchive(m) {
+				h.archiveMessage(ctx, m, text)
+			}
 			return routed{}, false
 		}
 		// An ambient channel engages like a DM: every message is

@@ -49,6 +49,10 @@ type RunnerConfig struct {
 	// Narrow narrows the queue to specific channels, as
 	// [operator, operand] pairs.
 	Narrow [][2]string
+	// AllPublicStreams asks for the message events of every public
+	// channel, subscribed or not. The archive channel needs it: the
+	// relay does not subscribe to it, but `!restore` is typed there.
+	AllPublicStreams bool
 	// Handle receives every non-heartbeat event, in order. Required.
 	Handle EventHandler
 	// OnRegister, if set, is called after every successful queue
@@ -211,7 +215,7 @@ func NewRunner(cfg RunnerConfig) (*Runner, error) {
 		cfg.Jitter = jitter
 	}
 	r := &Runner{cfg: cfg, lastEventID: -1}
-	r.registration = RegistrationFingerprint(cfg.EventTypes, cfg.Narrow)
+	r.registration = RegistrationFingerprintPublic(cfg.EventTypes, cfg.Narrow, cfg.AllPublicStreams)
 	r.queueRegistration = r.registration
 	if cfg.ResumeQueueID != "" {
 		r.queueID = cfg.ResumeQueueID
@@ -322,7 +326,7 @@ func (r *Runner) Discard() { r.teardown() }
 // attempt failed and the caller should loop again (after the backoff it
 // has already applied).
 func (r *Runner) register(pollCtx, dispatch context.Context) bool {
-	res, err := r.cfg.Client.Register(pollCtx, r.cfg.EventTypes, r.cfg.Narrow, r.cfg.QueueLifespan)
+	res, err := r.cfg.Client.Register(pollCtx, r.cfg.EventTypes, r.cfg.Narrow, r.cfg.AllPublicStreams, r.cfg.QueueLifespan)
 	if err != nil {
 		r.cfg.Logf("zulip: register failed: %v", err)
 		r.wait(pollCtx)

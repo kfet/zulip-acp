@@ -468,7 +468,7 @@ func TestRegisterAndEvents(t *testing.T) {
 		return 200, okJSON(`"events":[{"id":0,"type":"heartbeat"},{"id":1,"type":"message","message":{"id":33,"sender_id":5,"content":"hi","stream_id":4,"subject":"t"}}]`)
 	})
 	c := newClient(t, ts)
-	res, err := c.Register(context.Background(), []string{"message", "update_message"}, [][2]string{{"channel", "4"}}, 45*time.Minute)
+	res, err := c.Register(context.Background(), []string{"message", "update_message"}, [][2]string{{"channel", "4"}}, true, 45*time.Minute)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -489,6 +489,9 @@ func TestRegisterAndEvents(t *testing.T) {
 	}
 	// The queue must outlive a reload drain; nothing a client does
 	// afterwards can extend it.
+	if got := form.Get("all_public_streams"); got != "true" {
+		t.Fatalf("all_public_streams = %q, want true", got)
+	}
 	if got := form.Get("queue_lifespan_secs"); got != "2700" {
 		t.Fatalf("queue_lifespan_secs = %q, want 2700", got)
 	}
@@ -515,7 +518,7 @@ func TestRegisterWithoutNarrowOrTypes(t *testing.T) {
 	ts := newServer(t, func(recordedReq) (int, string) {
 		return 200, okJSON(`"queue_id":"q","last_event_id":0`)
 	})
-	if _, err := newClient(t, ts).Register(context.Background(), nil, nil, 0); err != nil {
+	if _, err := newClient(t, ts).Register(context.Background(), nil, nil, false, 0); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	form := ts.requests()[0].form
@@ -675,7 +678,7 @@ func TestServerErrorsPropagate(t *testing.T) {
 	if _, err := c.Upload(ctx, "f", "application/octet-stream", strings.NewReader("x")); err == nil {
 		t.Fatal("Upload: want error")
 	}
-	if _, err := c.Register(ctx, nil, nil, 0); err == nil {
+	if _, err := c.Register(ctx, nil, nil, false, 0); err == nil {
 		t.Fatal("Register: want error")
 	}
 	if err := c.DeleteQueue(ctx, "q"); err == nil {

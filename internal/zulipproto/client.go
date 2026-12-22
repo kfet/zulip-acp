@@ -324,6 +324,8 @@ const SystemBotRealm = "zulipinternal"
 type Stream struct {
 	StreamID int64  `json:"stream_id"`
 	Name     string `json:"name"`
+	// InviteOnly is true for a private channel.
+	InviteOnly bool `json:"invite_only"`
 }
 
 // Me returns the authenticated bot's own user record. Used at startup
@@ -984,7 +986,10 @@ type RegisterResult struct {
 //
 // The returned queue_id and last_event_id are IN-MEMORY state. Queues
 // die on server restart, so persisting them is false comfort.
-func (c *Client) Register(ctx context.Context, eventTypes []string, narrow [][2]string, lifespan time.Duration) (RegisterResult, error) {
+//
+// allPublic sets all_public_streams: the queue then also carries the
+// message events of every public channel the bot is not subscribed to.
+func (c *Client) Register(ctx context.Context, eventTypes []string, narrow [][2]string, allPublic bool, lifespan time.Duration) (RegisterResult, error) {
 	form := url.Values{
 		// Raw markdown in, raw markdown out: the relay never wants
 		// Zulip's rendered HTML.
@@ -992,6 +997,9 @@ func (c *Client) Register(ctx context.Context, eventTypes []string, narrow [][2]
 	}
 	if lifespan > 0 {
 		form.Set("queue_lifespan_secs", strconv.FormatInt(int64(lifespan.Seconds()), 10))
+	}
+	if allPublic {
+		form.Set("all_public_streams", "true")
 	}
 	if len(eventTypes) > 0 {
 		form.Set("event_types", mustJSON(eventTypes))

@@ -287,7 +287,7 @@ func TestUploadRoundTripIsByteIdentical(t *testing.T) {
 func TestEventsIgnoresTimeoutParameter(t *testing.T) {
 	c, _ := liveClient(t)
 	ctx := context.Background()
-	res, err := c.Register(ctx, []string{zulipproto.EventMessage}, nil, 0)
+	res, err := c.Register(ctx, []string{zulipproto.EventMessage}, nil, false, 0)
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -726,7 +726,7 @@ func TestAnotherUsersReactionReachesTheBot(t *testing.T) {
 		t.Fatalf("send: %v", err)
 	}
 	// Registered BEFORE the reaction, or the event predates the queue.
-	res, err := c.Register(ctx, []string{zulipproto.EventReaction}, nil, 0)
+	res, err := c.Register(ctx, []string{zulipproto.EventReaction}, nil, false, 0)
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}

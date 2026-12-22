@@ -110,6 +110,20 @@ func resolveArchive(ctx context.Context, cfg *config.Config, probe archiveProbe,
 	return s.StreamID, s.Name, policy.Limit
 }
 
+// archivePublic reports whether the queue must ask for
+// all_public_streams so that `!restore` can be read in the archive
+// channel. The relay does not subscribe to that channel, and a queue
+// carries the messages of subscribed channels only. A private archive
+// channel is read only when the bot is subscribed to it.
+func archivePublic(streams []zulipproto.Stream, archiveID int64) bool {
+	for _, s := range streams {
+		if s.StreamID == archiveID {
+			return !s.InviteOnly
+		}
+	}
+	return false
+}
+
 // resolveRoutes resolves the routes at startup. A route that names a
 // missing channel is off (see config.Degraded). A route from a channel to
 // itself is autotopic: it is added to autotopic and to explicit, and

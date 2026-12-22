@@ -685,3 +685,10 @@ func TestSealedFilesNote(t *testing.T) {
 		t.Fatal("no note in strict mode")
 	}
 }
+
+func TestArchivePublic(t *testing.T) {
+	streams := []zulipproto.Stream{{StreamID: 1, Name: "pub"}, {StreamID: 2, Name: "priv", InviteOnly: true}}
+	if !archivePublic(streams, 1) || archivePublic(streams, 2) || archivePublic(streams, 3) {
+		t.Fatal("archivePublic: want true for a public channel only")
+	}
+}

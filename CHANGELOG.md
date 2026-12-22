@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `!restore` (`!revive`, `!unarchive`) and a `:recycle:` reaction in the archive channel move an archived topic back to its channel. A fresh conversation starts there; the old session is not resumed. A merge into an existing topic of the same name needs a confirmation. The archive now records where each topic came from, and the archive notice and `!help` name `!restore`.
+
 ## [0.94.2] - 2026-12-18
 
 ### Changed

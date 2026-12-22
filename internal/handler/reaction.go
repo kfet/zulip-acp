@@ -219,6 +219,9 @@ func (h *Handler) handleReaction(ctx context.Context, ev zulipproto.Event) {
 	}
 	conv, msg, ok := h.convForReaction(ctx, ev.MessageID)
 	if !ok {
+		// The archive channel is served by no conversation, so a
+		// :recycle: there is resolved here.
+		h.restoreReaction(ctx, ev)
 		// Silence is the whole point: a reaction on a message the
 		// relay has nothing to do with is not an error.
 		return

@@ -77,6 +77,7 @@ const zulipCommands = `## Zulip relay commands (handled by this relay)
 - ` + "`!branch [#**channel**] <text>`" + ` — spin ` + "`<text>`" + ` out into a new topic
 - ` + "`!sched`" + ` — pending schedules with due times (if supported)
 - ` + "`!archive`" + ` — archive this topic (if supported)
+- ` + "`!restore`" + ` — in the archive channel: move an archived topic back (if supported)
 
 `
 

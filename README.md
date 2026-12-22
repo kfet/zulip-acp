@@ -900,6 +900,24 @@ or the relay bot is an organisation administrator. Without either, a `:fire:`
 still tries, and the relay names the `delete` block in the topic when Zulip
 refuses.
 
+#### Restoring a topic (`!restore`)
+
+In the archived topic, type `!restore` (`!revive`, `!unarchive`) or react
+`:recycle:` to any of its messages. The relay moves the whole topic back to the
+channel it came from and posts "♻️ Restored by …" in it. The old session is not
+resumed: the next message starts a fresh conversation. If the channel already
+has a topic of the same name, the relay asks first: react `:recycle:` to its
+warning to merge the two. The relay acts on these two triggers only; it ignores
+every other message in the archive channel.
+
+The relay records where each topic came from when it archives it. For a topic
+archived by an older release it uses the retired conversations of the same
+name, and refuses when they came from more than one channel.
+
+To read `!restore`, the event queue is not narrowed while archiving is on, and
+it asks for `all_public_streams` when the archive channel is public. A private
+archive channel is read only if the bot is subscribed to it.
+
 #### Deleting without an admin relay bot (`delete`)
 
 The relay bot does not need to be an administrator. Give the delete to a second
