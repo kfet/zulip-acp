@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.95.3] - 2026-12-22
+
 ### Fixed
 
 - A turn that writes a progress note, then calls tools and stops, now gets the one extra prompt that an empty turn gets. Before, the note counted as a reply, so the topic showed only the note and no answer. Reaction turns and scheduled turns no longer get this prompt: they may stay silent.
