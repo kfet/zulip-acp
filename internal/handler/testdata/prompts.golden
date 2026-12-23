@@ -2,6 +2,10 @@
 
 
 [relay] This message opened a new topic. The relay auto-named it "an auto topic" from the message's first line, which is a placeholder, not a title. Once you know what this conversation is about, call the relay `rename_topic` tool with a better one. Do not mention the rename in your reply.
+=== emptyTurn
+[relay] Your turn ended with no reply text. The topic shows nothing from you for it. The tool calls of that turn already ran.
+=== emptyTurn/before
+[relay] Your turn ended on a tool call, with no reply text after it. The topic shows only the text you wrote before your tool calls. The tool calls of that turn already ran.
 === literalSlash
 [relay] The user typed the text below. It is a message, not a command:
 /x is a path

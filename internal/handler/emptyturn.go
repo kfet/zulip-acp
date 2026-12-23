@@ -6,21 +6,30 @@ import (
 	"strings"
 
 	acp "github.com/coder/acp-go-sdk"
+
+	"github.com/kfet/zulip-acp/internal/prompts"
 )
 
-// EmptyTurnNote is the one follow-up prompt the relay sends when a turn
+// emptyTurnNote is the one follow-up prompt the relay sends when a turn
 // ends with no reply. It states facts and gives no order: the topic has
-// nothing from the agent, and its tool calls already ran.
-const EmptyTurnNote = "[relay] Your turn ended with no reply text. The topic shows nothing from you for it. The tool calls of that turn already ran."
+// nothing from the agent after its last tool call, and those tool calls
+// already ran. before is true when the turn wrote text before a tool
+// call, which the topic does show.
+func emptyTurnNote(before bool) string {
+	return prompts.Note("empty-turn", struct{ Before bool }{before})
+}
 
-// emptyTurn reports whether a finished turn left the topic with nothing:
-// it ended normally, streamed no text, posted nothing through a tool and
-// left no file in the outbox. A cancelled or failed turn never gets here.
+// emptyTurn reports whether a finished turn left the topic with no
+// answer: it ended normally, wrote no text after its last tool call,
+// posted nothing through a tool and left no file in the outbox. Text
+// written before a tool call does not count: it is a progress note,
+// and a turn that stops after its bookkeeping calls leaves only that
+// note. A cancelled or failed turn never gets here.
 func (h *Handler) emptyTurn(token string, stop acp.StopReason, sink *streamingSink, cwd string) bool {
 	if stop != "" && stop != acp.StopReasonEndTurn {
 		return false
 	}
-	if strings.TrimSpace(sink.messageText()) != "" {
+	if !sink.endedOnTool() {
 		return false
 	}
 	if _, ok := h.outOfBand.Load(token); ok {

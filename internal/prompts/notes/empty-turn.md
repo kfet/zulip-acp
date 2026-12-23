@@ -1,0 +1,1 @@
+[relay] Your turn ended {{if .Before}}on a tool call, with no reply text after it. The topic shows only the text you wrote before your tool calls{{else}}with no reply text. The topic shows nothing from you for it{{end}}. The tool calls of that turn already ran.

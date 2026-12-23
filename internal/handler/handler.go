@@ -1539,7 +1539,7 @@ func (h *Handler) runTurn(pctx context.Context, cancel context.CancelFunc, conv 
 		for _, id := range ackIDs {
 			defer h.ack(pctx, id)()
 		}
-		if err := h.runOpts(pctx, conv, prompt, addressed, 0, nil, true); err != nil {
+		if err := h.runOpts(pctx, conv, prompt, addressed, 0, nil, true, false); err != nil {
 			h.cfg.Logf("handler: turn for %s failed: %v", conv.ID, err)
 		}
 	}()
@@ -1580,7 +1580,7 @@ func (h *Handler) runTurn(pctx context.Context, cancel context.CancelFunc, conv 
 // human waiting on it, and a check that found nothing new must not post
 // a new message each time. It updates a heartbeat instead (heartbeat.go).
 func (h *Handler) run(ctx context.Context, conv journal.Conv, prompt string, addressed bool, msgID int64, sched *schedule.Item) error {
-	return h.runOpts(ctx, conv, prompt, addressed, msgID, sched, false)
+	return h.runOpts(ctx, conv, prompt, addressed, msgID, sched, false, sched == nil)
 }
 
 // loginNeeded is the login preflight. When the conversation has no live
@@ -1599,10 +1599,13 @@ func (h *Handler) loginNeeded(ctx context.Context, key string) (string, bool) {
 	return h.cfg.Commands.LoginNeeded(ctx)
 }
 
-// runOpts is run with one extra knob: typing raises the typing
+// runOpts is run with two extra knobs. typing raises the typing
 // indicator for the whole agent prompt, in every mode and on the
-// abstain path too. It is lowered when the prompt returns.
-func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string, addressed bool, msgID int64, sched *schedule.Item, typing bool) error {
+// abstain path too. It is lowered when the prompt returns. human is
+// true when a person's message started the turn: only such a turn is
+// prompted once more when it ends with no answer (see emptyTurn). A
+// reaction turn or a scheduled turn may stay silent.
+func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string, addressed bool, msgID int64, sched *schedule.Item, typing, human bool) error {
 	fired := sched != nil
 	defer h.ack(ctx, msgID)()
 	// Before anything is posted: every message of this turn goes to
@@ -1760,13 +1763,16 @@ func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string,
 		return false, perr
 	}
 	abstained, err := promptOnce(blocks)
-	if err == nil && !abstained && h.emptyTurn(token, stop, sink, h.localDir(conv, sess.Cwd)) {
+	if err == nil && !abstained && human && h.emptyTurn(token, stop, sink, h.localDir(conv, sess.Cwd)) {
 		// The agent ended a turn it could not abstain from with no
-		// reply at all. Observed on real models right after a
+		// answer: no text at all, or only a note written before its
+		// last tool call. Observed on real models right after a
 		// topic_state call: the turn reads as closed. One more prompt
-		// costs a few tokens; posting "(no output)" costs the answer.
-		h.cfg.Logf("handler: empty turn in %s; prompting once more", conv.ID)
-		abstained, err = promptOnce([]acp.ContentBlock{acp.TextBlock(EmptyTurnNote)})
+		// costs a few tokens; a silent topic costs the answer. Never
+		// more than one: the result of this prompt is posted as is.
+		before := strings.TrimSpace(sink.messageText()) != ""
+		h.cfg.Logf("handler: empty turn in %s (note before tools=%t); prompting once more", conv.ID, before)
+		abstained, err = promptOnce([]acp.ContentBlock{acp.TextBlock(emptyTurnNote(before))})
 	}
 	wcancel()
 	if err != nil {

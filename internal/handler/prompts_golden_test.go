@@ -27,6 +27,8 @@ func TestPromptNotesGolden(t *testing.T) {
 	}
 
 	add("renameHint", renameHint("an auto topic"))
+	add("emptyTurn", emptyTurnNote(false))
+	add("emptyTurn/before", emptyTurnNote(true))
 	add("literalSlash", literalSlash("/x is a path"))
 	add("dropAgentNote", dropAgentNote([]string{"first\nrepeat", strings.Repeat("y", 200)}))
 

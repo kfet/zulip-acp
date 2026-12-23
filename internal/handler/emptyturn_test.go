@@ -10,6 +10,8 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"github.com/kfet/zulip-acp/internal/journal"
+	"github.com/kfet/zulip-acp/internal/rollover"
 	"github.com/kfet/zulip-acp/internal/zulipproto"
 )
 
@@ -40,7 +42,7 @@ func TestEmptyTurnPromptsOnceMore(t *testing.T) {
 		agent.mu.Unlock()
 	}
 	hh, prompts := runEmptyTurn(t, agent)
-	if len(prompts) != 2 || prompts[1] != EmptyTurnNote {
+	if len(prompts) != 2 || prompts[1] != emptyTurnNote(false) {
 		t.Fatalf("prompts = %q", prompts)
 	}
 	all := strings.Join(hh.z.stored(), "\n")
@@ -96,5 +98,93 @@ func TestEmptyTurnExemptions(t *testing.T) {
 	}
 	if h.emptyTurn("other", acp.StopReasonEndTurn, sink, dir) {
 		t.Fatal("turn with an outbox file treated as empty")
+	}
+}
+
+// TestProgressNoteOnlyTurnPromptsOnceMore is the regression: a turn
+// that wrote a progress note, then called tools and stopped, posted
+// only the note. The relay saw text and did not prompt again.
+func TestProgressNoteOnlyTurnPromptsOnceMore(t *testing.T) {
+	agent := newAgent()
+	agent.updates = []acp.SessionUpdate{
+		acp.UpdateAgentMessageText("Checking the code."),
+		acp.StartToolCall("t1", "topic_state"),
+	}
+	agent.during = func() {
+		agent.mu.Lock()
+		agent.updates = nil
+		agent.chunks = []string{"the real answer"}
+		agent.mu.Unlock()
+	}
+	hh, prompts := runEmptyTurn(t, agent)
+	if len(prompts) != 2 || prompts[1] != emptyTurnNote(true) {
+		t.Fatalf("prompts = %q", prompts)
+	}
+	all := strings.Join(hh.z.stored(), "\n")
+	if !strings.Contains(all, "Checking the code.") || !strings.Contains(all, "the real answer") {
+		t.Fatalf("stored = %q", all)
+	}
+}
+
+// Text after the last tool call is an answer: no second prompt.
+func TestAnswerAfterToolNotPromptedAgain(t *testing.T) {
+	agent := newAgent("the answer")
+	agent.updates = []acp.SessionUpdate{acp.StartToolCall("t1", "read")}
+	if _, prompts := runEmptyTurn(t, agent); len(prompts) != 1 {
+		t.Fatalf("prompts = %q", prompts)
+	}
+}
+
+// A reaction turn may stay silent, sentinel or not.
+func TestEmptyReactionTurnNotPromptedAgain(t *testing.T) {
+	hh, own := reactHarness(t, func(c *Config) { c.SilentSentinel = "" })
+	hh.a.mu.Lock()
+	hh.a.chunks = nil
+	n := len(hh.a.prompts)
+	hh.a.mu.Unlock()
+	hh.react(t, reactionEvent(humanID, own, "tada", zulipproto.ReactionAdd))
+	hh.a.mu.Lock()
+	defer hh.a.mu.Unlock()
+	if got := len(hh.a.prompts) - n; got != 1 {
+		t.Fatalf("%d prompts for one reaction turn: %q", got, hh.a.prompts[n:])
+	}
+}
+
+// A scheduled turn may stay silent, sentinel or not.
+func TestEmptyScheduledTurnNotPromptedAgain(t *testing.T) {
+	lh := newLoopHarness(t, newAgent("hi"), func(c *Config) { c.SilentSentinel = "" })
+	lh.engage(t, "sch")
+	lh.a.mu.Lock()
+	lh.a.chunks = nil
+	n := len(lh.a.prompts)
+	lh.a.mu.Unlock()
+	lh.fire(t, "sch", "s1", "check the build")
+	lh.a.mu.Lock()
+	defer lh.a.mu.Unlock()
+	if got := len(lh.a.prompts) - n; got != 1 {
+		t.Fatalf("%d prompts for one scheduled turn: %q", got, lh.a.prompts[n:])
+	}
+}
+
+// A late tool status update does not blank the answer before it; a new
+// tool call does.
+func TestEndedOnTool(t *testing.T) {
+	split, err := rollover.New(rollover.Config{Poster: &convPoster{client: newZulip(), key: journal.Channel(4, "t")}})
+	if err != nil {
+		t.Fatalf("rollover.New: %v", err)
+	}
+	sink := newStreamingSink(split, false)
+	if !sink.endedOnTool() {
+		t.Fatal("a turn with no text did not end on a tool")
+	}
+	sink.lastSeg.WriteString("answer")
+	upd := acp.SessionNotification{Update: acp.UpdateToolCall("t1", acp.WithUpdateStatus(acp.ToolCallStatusCompleted))}
+	_ = sink.OnUpdate(context.Background(), upd)
+	if sink.endedOnTool() {
+		t.Fatal("a status update blanked the answer")
+	}
+	_ = sink.OnUpdate(context.Background(), acp.SessionNotification{Update: acp.StartToolCall("t2", "topic_state")})
+	if !sink.endedOnTool() {
+		t.Fatal("a new tool call did not end the answer segment")
 	}
 }

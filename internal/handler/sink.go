@@ -65,6 +65,10 @@ type streamingSink struct {
 	// said is every message chunk the agent sent this turn, before
 	// the repeat filter. The sentinel safety net reads it.
 	said strings.Builder
+	// lastSeg is the message text sent since the last tool call. When
+	// it is blank at the end of a turn, the turn ended on a tool call
+	// and any text it holds is only a note written before that call.
+	lastSeg strings.Builder
 	// shown is the message text that reached the splitter.
 	shown strings.Builder
 	// afterTool is true from a tool call until the next segment of
@@ -187,6 +191,11 @@ func (s *streamingSink) OnUpdate(_ context.Context, n acp.SessionNotification) e
 		s.releaseHeld()
 		s.afterTool = true
 		s.newSeg = true
+		// Only a new call starts a new segment: a status update can
+		// land after the answer text and must not blank it.
+		if n.Update.ToolCall != nil {
+			s.lastSeg.Reset()
+		}
 		s.msgMu.Unlock()
 		return nil
 	}
@@ -203,6 +212,15 @@ func (s *streamingSink) messageText() string {
 	return s.said.String()
 }
 
+// endedOnTool reports whether no message text came after the last
+// tool call of the turn. A turn with no tool call and no text also
+// counts.
+func (s *streamingSink) endedOnTool() bool {
+	s.msgMu.Lock()
+	defer s.msgMu.Unlock()
+	return strings.TrimSpace(s.lastSeg.String()) == ""
+}
+
 // appendMessage sends answer text to the splitter, dropping a repeat.
 //
 // Some models, after a tool call, start the next segment by writing
@@ -217,6 +235,7 @@ func (s *streamingSink) appendMessage(chunk string) {
 	s.msgMu.Lock()
 	defer s.msgMu.Unlock()
 	s.said.WriteString(chunk)
+	s.lastSeg.WriteString(chunk)
 	if !s.afterTool {
 		s.show(chunk)
 		return

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -58,18 +59,23 @@ func TestToolActivityKeepsATurnAlive(t *testing.T) {
 	release := make(chan struct{})
 	agent.hold = release
 	window := 100 * time.Millisecond
+	// The tool activity lands after the answer text, so the relay
+	// prompts once more (see emptyTurn). Only the first prompt is held.
+	var once sync.Once
 	agent.during = func() {
-		go func() {
-			// Tool activity spanning several windows, then release.
-			for i := 0; i < 8; i++ {
-				time.Sleep(window / 4)
-				agent.mu.Lock()
-				sink := agent.sink
-				agent.mu.Unlock()
-				_ = sink.OnUpdate(context.Background(), toolNotification())
-			}
-			close(release)
-		}()
+		once.Do(func() {
+			go func() {
+				// Tool activity spanning several windows, then release.
+				for i := 0; i < 8; i++ {
+					time.Sleep(window / 4)
+					agent.mu.Lock()
+					sink := agent.sink
+					agent.mu.Unlock()
+					_ = sink.OnUpdate(context.Background(), toolNotification())
+				}
+				close(release)
+			}()
+		})
 	}
 	hh := newHarness(t, agent, func(c *Config) { c.NoProgressTimeout = window })
 	hh.deliver(t, "t", mention("hi"))
