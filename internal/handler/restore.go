@@ -8,10 +8,12 @@
 //     archived topic.
 //   - REACTION: :recycle: on any message of the archived topic.
 //
-// Both work ONLY in the archive channel. The relay receives that
-// channel's events (see cmd/zulip-acp: the queue asks for
-// all_public_streams), but it acts on these two triggers alone: every
-// other message there starts no session and gets no reply.
+// Both work ONLY in the archive channel. The bot is subscribed to that
+// channel, because Zulip sends reaction events to subscribers only
+// (see cmd/zulip-acp: subscribeArchive), but the served set excludes
+// it (channels.Set.Exclude). The relay acts on these two triggers
+// alone: every other message or reaction there starts no session and
+// gets no reply.
 //
 // # Where the topic goes
 //
@@ -81,6 +83,13 @@ func isRestoreCommand(text string) bool {
 		}
 	}
 	return false
+}
+
+// isArchiveControl reports whether emoji is the archive or restore
+// control. They are relay controls, like the model switcher, so they
+// work with ambient reactions off.
+func (h *Handler) isArchiveControl(emoji string) bool {
+	return h.archiveEnabled() && (emoji == archiveEmoji || emoji == restoreEmoji)
 }
 
 // inArchive reports whether m is a channel message in the archive

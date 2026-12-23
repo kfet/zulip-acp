@@ -54,6 +54,9 @@ type Set struct {
 	followed  map[int64]string
 	ambient   map[int64]struct{}
 	autotopic map[int64]struct{}
+	// excluded holds channels never served, subscribed or not: the
+	// archive channel. See Exclude.
+	excluded map[int64]struct{}
 }
 
 // New builds a Set. The explicit map is copied, so the caller may keep
@@ -66,6 +69,7 @@ func New(cfg Config) *Set {
 		followed:  map[int64]string{},
 		ambient:   make(map[int64]struct{}, len(cfg.Ambient)),
 		autotopic: make(map[int64]struct{}, len(cfg.Autotopic)),
+		excluded:  map[int64]struct{}{},
 	}
 	if s.logf == nil {
 		s.logf = func(string, ...any) {}
@@ -80,6 +84,20 @@ func New(cfg Config) *Set {
 		s.autotopic[id] = struct{}{}
 	}
 	return s
+}
+
+// Exclude makes a channel one the followed half never serves, even
+// while the bot is subscribed to it. It exists for the archive
+// channel: the bot must be subscribed there to receive reaction
+// events (Zulip sends a reaction event only to subscribers), but an
+// archived topic must never engage the relay again. It does not touch
+// the explicit half: an archive channel the operator lists is refused
+// at startup instead.
+func (s *Set) Exclude(id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.excluded[id] = struct{}{}
+	delete(s.followed, id)
 }
 
 // Ambient reports whether a channel engages without an @-mention. In
@@ -185,9 +203,6 @@ func (s *Set) Sync(subs []zulipproto.Stream) {
 		return
 	}
 	next := make(map[int64]string, len(subs))
-	for _, sub := range subs {
-		next[sub.StreamID] = sub.Name
-	}
 	// The diff is computed under the lock and logged after it: `next`
 	// becomes shared state the moment it is published, so iterating it
 	// unlocked would race an event arriving on another goroutine.
@@ -197,6 +212,11 @@ func (s *Set) Sync(subs []zulipproto.Stream) {
 	}
 	var joined, left []change
 	s.mu.Lock()
+	for _, sub := range subs {
+		if _, skip := s.excluded[sub.StreamID]; !skip {
+			next[sub.StreamID] = sub.Name
+		}
+	}
 	prev := s.followed
 	for id, name := range next {
 		if _, had := prev[id]; had {
@@ -262,6 +282,10 @@ func (s *Set) Apply(ev zulipproto.Event) {
 
 func (s *Set) add(sub zulipproto.Stream) {
 	s.mu.Lock()
+	if _, skip := s.excluded[sub.StreamID]; skip {
+		s.mu.Unlock()
+		return
+	}
 	_, had := s.followed[sub.StreamID]
 	_, dup := s.explicit[sub.StreamID]
 	s.followed[sub.StreamID] = sub.Name

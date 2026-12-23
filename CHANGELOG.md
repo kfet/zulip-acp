@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `:recycle:` reaction in the archive channel now restores the topic. Zulip sends reaction events only to the subscribers of a channel, and `all_public_streams` carries message events alone, so the relay never saw the reaction. The relay now subscribes the bot to the archive channel at startup and keeps that channel out of the served set in every mode, `"*"` included. The queue no longer asks for `all_public_streams` unless the subscribe fails. `:wastebasket:` and `:recycle:` now also work with `"reactions": false`.
+
 ## [0.95.0] - 2026-12-22
 
 ### Added

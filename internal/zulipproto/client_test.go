@@ -1034,3 +1034,25 @@ func TestMoveAndEdit(t *testing.T) {
 		t.Fatal("a refused move reached the server")
 	}
 }
+
+func TestSubscribe(t *testing.T) {
+	ts := newServer(t, func(recordedReq) (int, string) {
+		return 200, okJSON(`"subscribed":{},"already_subscribed":{}`)
+	})
+	if err := newClient(t, ts).Subscribe(context.Background(), "archive"); err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	r := ts.requests()[0]
+	if r.method != http.MethodPost || r.path != "/api/v1/users/me/subscriptions" || r.form.Get("subscriptions") != `[{"name":"archive"}]` {
+		t.Fatalf("request = %s %s %v", r.method, r.path, r.form)
+	}
+}
+
+func TestSubscribeError(t *testing.T) {
+	ts := newServer(t, func(recordedReq) (int, string) {
+		return 400, `{"result":"error","msg":"no"}`
+	})
+	if err := newClient(t, ts).Subscribe(context.Background(), "archive"); err == nil {
+		t.Fatal("want error")
+	}
+}

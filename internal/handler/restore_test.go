@@ -386,3 +386,30 @@ func TestHelpMentionsRestore(t *testing.T) {
 		t.Fatalf("help = %q", hh.z.lastBody())
 	}
 }
+
+// TestArchiveControlsWithReactionsOff pins that :recycle: is a relay
+// control: it restores with ambient reactions off, while another
+// emoji in the archive channel does nothing.
+func TestArchiveControlsWithReactionsOff(t *testing.T) {
+	hh, conv := archivedHarness(t, func(c *Config) { c.Reactions = false })
+	hh.archivedMsg(500, "t")
+	moves := len(hh.z.moved())
+	hh.h.Handle(context.Background(), reactionEvent(humanID, 500, "thumbs_up", zulipproto.ReactionAdd))
+	hh.h.echoWG.Wait()
+	if len(hh.z.moved()) != moves {
+		t.Fatal("another emoji moved the topic")
+	}
+	hh.recycle(humanID, 500)
+	assertRestored(t, hh, conv)
+}
+
+func TestIsArchiveControl(t *testing.T) {
+	hh, _ := archiveHarness(t, nil)
+	if !hh.h.isArchiveControl(restoreEmoji) || !hh.h.isArchiveControl(archiveEmoji) || hh.h.isArchiveControl("tada") {
+		t.Fatal("isArchiveControl: want the two archive emoji only")
+	}
+	hh.h.cfg.ArchiveStreamID = 0
+	if hh.h.isArchiveControl(restoreEmoji) {
+		t.Fatal("isArchiveControl: want false with archiving off")
+	}
+}

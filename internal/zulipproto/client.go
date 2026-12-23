@@ -387,6 +387,14 @@ func (c *Client) Subscriptions(ctx context.Context) ([]Stream, error) {
 	return resp.Subscriptions, nil
 }
 
+// Subscribe subscribes the bot to the channel named name. It is
+// idempotent: Zulip answers success for a channel the bot is already
+// subscribed to.
+func (c *Client) Subscribe(ctx context.Context, name string) error {
+	form := url.Values{"subscriptions": {mustJSON([]map[string]string{{"name": name}})}}
+	return c.do(ctx, http.MethodPost, "/users/me/subscriptions", nil, form, nil)
+}
+
 // Topics lists the topic names currently in a channel, newest first.
 //
 // It exists for `!branch`, which creates a topic and must not collide

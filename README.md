@@ -504,7 +504,7 @@ omitted only when `"dms": true` makes it a DM-only relay).
 | `widgets` | `false` | the realm runs the zulip-lite widgets patch: the system prompt tells the agent it can post live HTML widgets and MCP Apps, and the bundled `widgets` skill is listed. See below |
 | `reactions` | `true` | deliver emoji reactions (added **and** removed) into the owning conversation as one coalesced ambient turn. See below |
 | `catchup_max_age_seconds` | `86400` | after a cold start, answer messages posted while the relay was down, one collapsed turn per topic; older ones get a one-line notice. `0` = off |
-| `archive_channel` | `archive` | channel a topic is **moved** to by the `:wastebasket:` reaction or `!archive`; must be a channel the relay does **not** serve. `""` disables. See below |
+| `archive_channel` | `archive` | channel a topic is **moved** to by the `:wastebasket:` reaction or `!archive`; must be a channel the relay does **not** list in `channels`; the relay subscribes the bot to it but never serves it. `""` disables. See below |
 | `delete` | none | a second bot that performs the topic delete confirmed by `:fire:` (or `delete.emoji`), so the relay bot need not be admin. See [Deleting without an admin relay bot](#deleting-without-an-admin-relay-bot-delete) |
 | `quick_models` | none | the **emoji model switcher**: up to 5 `{"emoji","model","label"}` entries. See below |
 | `quick_models_menu_emoji` | `gear` | reaction that opens the switcher menu |
@@ -914,9 +914,14 @@ The relay records where each topic came from when it archives it. For a topic
 archived by an older release it uses the retired conversations of the same
 name, and refuses when they came from more than one channel.
 
-To read `!restore`, the event queue is not narrowed while archiving is on, and
-it asks for `all_public_streams` when the archive channel is public. A private
-archive channel is read only if the bot is subscribed to it.
+To see `!restore` and `:recycle:`, the relay subscribes the bot to the archive
+channel at startup and does not narrow the event queue while archiving is on.
+Zulip sends reaction events only to the subscribers of a channel. The served set
+never includes the archive channel, also with `"*"` in `channels`, so the
+subscription does not make an archived topic engage the relay. If the subscribe
+fails, the relay logs a WARN: `:recycle:` then does not work, and `!restore`
+works only in a public archive channel (the queue then asks for
+`all_public_streams`). Both controls work with `"reactions": false`.
 
 #### Deleting without an admin relay bot (`delete`)
 

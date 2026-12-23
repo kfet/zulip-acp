@@ -191,7 +191,7 @@ func (h *Handler) handleReaction(ctx context.Context, ev zulipproto.Event) {
 	// relay control, like the update offer above.
 	// Gated on the emoji, so that with ambient reactions off the
 	// realm's other reactions still cost nothing.
-	if !h.cfg.Reactions && !h.isQuickEmoji(ev.EmojiName) {
+	if !h.cfg.Reactions && !h.isQuickEmoji(ev.EmojiName) && !h.isArchiveControl(ev.EmojiName) {
 		return
 	}
 	// Both ops are delivered. Un-reacting is real signal — an approval
@@ -260,6 +260,11 @@ func (h *Handler) handleReaction(ctx context.Context, ev zulipproto.Event) {
 		return
 	}
 	if !h.cfg.Reactions {
+		// The archive controls are relay controls: they work with
+		// ambient reactions off, and are never narrated to the agent.
+		if h.isArchiveControl(ev.EmojiName) {
+			h.reactionTrigger(ctx, conv, ev, msg)
+		}
 		return
 	}
 	if h.reactionTrigger(ctx, conv, ev, msg) {

@@ -82,7 +82,7 @@ func resolveArchive(ctx context.Context, cfg *config.Config, probe archiveProbe,
 	s, ok := cfg.ResolveArchiveChannel(streams)
 	if !ok {
 		log.Printf("zulip-acp: topic archiving is OFF: no channel %q is visible to the bot. "+
-			"Create it (the bot must not be subscribed — it must be a channel this relay does NOT serve) or set \"archive_channel\".", want)
+			"Create it (a channel this relay does NOT serve; the relay subscribes the bot to it) or set \"archive_channel\".", want)
 		return 0, "", 0
 	}
 	if name, isServed := served.Name(s.StreamID); isServed {
@@ -110,11 +110,40 @@ func resolveArchive(ctx context.Context, cfg *config.Config, probe archiveProbe,
 	return s.StreamID, s.Name, policy.Limit
 }
 
-// archivePublic reports whether the queue must ask for
-// all_public_streams so that `!restore` can be read in the archive
-// channel. The relay does not subscribe to that channel, and a queue
-// carries the messages of subscribed channels only. A private archive
-// channel is read only when the bot is subscribed to it.
+// archiveSubscriber subscribes the bot to a channel.
+type archiveSubscriber interface {
+	Subscribe(ctx context.Context, name string) error
+}
+
+// subscribeArchive subscribes the bot to the archive channel, and
+// returns whether the event queue must still ask for
+// all_public_streams.
+//
+// Zulip sends a reaction event only to the subscribers of the
+// message's channel. all_public_streams brings in the MESSAGE events
+// of an unsubscribed public channel, never its reaction events, so
+// without the subscription :recycle: is never seen. The served set
+// excludes the channel (channels.Set.Exclude), so the subscription
+// does not make an archived topic engage the relay again.
+//
+// When the subscription fails, the relay falls back to
+// all_public_streams for a public channel: `!restore` then still
+// works, :recycle: does not.
+func subscribeArchive(ctx context.Context, sub archiveSubscriber, streams []zulipproto.Stream, archiveID int64, name string) bool {
+	err := sub.Subscribe(ctx, name)
+	if err == nil {
+		log.Printf("zulip-acp: the bot is subscribed to the archive channel #%s (%d) so that :recycle: and !restore reach it; every other message and reaction there is ignored", name, archiveID)
+		return false
+	}
+	allPublic := archivePublic(streams, archiveID)
+	log.Printf("zulip-acp: WARN cannot subscribe the bot to the archive channel #%s (%d): %v. "+
+		":recycle: will not restore a topic (Zulip sends reaction events to subscribers only); !restore still works when the channel is public (all_public_streams=%t). "+
+		"Subscribe the bot to #%s to fix it.", name, archiveID, err, allPublic, name)
+	return allPublic
+}
+
+// archivePublic reports whether the channel is public: only then does
+// all_public_streams carry its messages to an unsubscribed bot.
 func archivePublic(streams []zulipproto.Stream, archiveID int64) bool {
 	for _, s := range streams {
 		if s.StreamID == archiveID {

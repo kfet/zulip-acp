@@ -692,3 +692,28 @@ func TestArchivePublic(t *testing.T) {
 		t.Fatal("archivePublic: want true for a public channel only")
 	}
 }
+
+type fakeSubscriber struct {
+	err  error
+	name string
+}
+
+func (f *fakeSubscriber) Subscribe(_ context.Context, name string) error {
+	f.name = name
+	return f.err
+}
+
+func TestSubscribeArchive(t *testing.T) {
+	streams := []zulipproto.Stream{{StreamID: 1, Name: "pub"}, {StreamID: 2, Name: "priv", InviteOnly: true}}
+	ok := &fakeSubscriber{}
+	if subscribeArchive(context.Background(), ok, streams, 1, "pub") || ok.name != "pub" {
+		t.Fatalf("subscribed: want no all_public_streams, got name %q", ok.name)
+	}
+	bad := &fakeSubscriber{err: errors.New("denied")}
+	if !subscribeArchive(context.Background(), bad, streams, 1, "pub") {
+		t.Fatal("public fallback: want all_public_streams")
+	}
+	if subscribeArchive(context.Background(), bad, streams, 2, "priv") {
+		t.Fatal("private fallback: want no all_public_streams")
+	}
+}

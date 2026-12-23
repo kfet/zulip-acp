@@ -659,9 +659,13 @@ path, not two.
 archived topic moves it back, whole, to the channel it came from, and posts
 "♻️ Restored by …" in it first so the notice travels with the topic. Both work
 only in the archive channel; every other message there is ignored. To see them,
-the event queue is not narrowed while archiving is on, and it asks for
-`all_public_streams` when the archive channel is public (the bot is not
-subscribed to it). The archive records the destination on the retired
+the event queue is not narrowed while archiving is on, and the relay subscribes
+the bot to the archive channel at startup: Zulip sends a reaction event only to
+the subscribers of the channel, and `all_public_streams` carries message events
+alone. `channels.Set.Exclude` keeps the channel out of the served set in every
+mode, the `"*"` subscription-following mode included. When the subscribe
+fails, the relay logs a WARN and asks for `all_public_streams` for a public
+archive channel, so `!restore` still works and `:recycle:` does not. The archive records the destination on the retired
 conversation (`Conv.Archived`); its key is the origin. A topic archived before
 that record existed falls back to the retired conversations of the same name,
 and only when they all came from one channel — the old archive notice never

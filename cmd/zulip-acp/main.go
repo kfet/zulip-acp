@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -455,13 +456,18 @@ func main() {
 	// taps :wastebasket: would mean a warning posted for an action the
 	// relay cannot perform.
 	archiveID, archiveName, archiveLimit := resolveArchive(ctx, cfg, zc, streams, served, me)
-	// `!restore` is typed in the archive channel, so the queue must
-	// carry it: no narrow, and all_public_streams for a public channel.
+	// `!restore` is typed in the archive channel and :recycle: is
+	// tapped there, so the queue must carry both: no narrow, the bot
+	// subscribed (Zulip sends reaction events to subscribers only), and
+	// reaction events. The served set never includes the channel.
 	allPublic := false
 	if archiveID != 0 {
 		narrow = nil
-		allPublic = archivePublic(streams, archiveID)
-		log.Printf("zulip-acp: the event queue reads #%s for !restore (all_public_streams=%t); every other message there is ignored", archiveName, allPublic)
+		served.Exclude(archiveID)
+		allPublic = subscribeArchive(ctx, zc, streams, archiveID, archiveName)
+		if !slices.Contains(eventTypes, zulipproto.EventReaction) {
+			eventTypes = append(eventTypes, zulipproto.EventReaction)
+		}
 	}
 	views, notifies := resolveViews(cfg, streams, served)
 	// Strict mode: refuse to start unless every channel served and

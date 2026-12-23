@@ -338,3 +338,28 @@ func TestIDPrefersAnExactMatch(t *testing.T) {
 		t.Fatalf("ID = %d, %v; want the exact match", got, ok)
 	}
 }
+
+// TestExcludeNeverServes pins the archive channel rule: the bot is
+// subscribed there, but no Sync and no subscription event serves it.
+func TestExcludeNeverServes(t *testing.T) {
+	s := New(Config{Follow: true})
+	s.Sync([]zulipproto.Stream{{StreamID: 1, Name: "ops"}, {StreamID: 9, Name: "archive"}})
+	if _, ok := s.Name(9); !ok {
+		t.Fatal("setup: archive not followed")
+	}
+	s.Exclude(9)
+	if _, ok := s.Name(9); ok {
+		t.Fatal("Exclude left the channel served")
+	}
+	s.Sync([]zulipproto.Stream{{StreamID: 1, Name: "ops"}, {StreamID: 9, Name: "archive"}})
+	s.Apply(zulipproto.Event{Type: zulipproto.EventSubscription, Op: "add", Subscriptions: []zulipproto.Stream{{StreamID: 9, Name: "archive"}}})
+	if _, ok := s.Name(9); ok || s.Len() != 1 {
+		t.Fatalf("excluded channel served: %v", s.Names())
+	}
+	if _, ok := s.ID("archive"); ok {
+		t.Fatal("ID resolved the excluded channel")
+	}
+	if _, ok := s.Name(1); !ok {
+		t.Fatal("other channel lost")
+	}
+}
