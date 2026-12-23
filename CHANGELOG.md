@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The system prompt now tells the agent that bookkeeping calls (`rename_topic`, `topic_state`) come before the answer, never after it. A turn that ended on those calls with no text posted nothing to the topic.
+
 ## [0.95.1] - 2026-12-22
 
 ### Fixed
