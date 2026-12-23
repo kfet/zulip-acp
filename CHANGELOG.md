@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The model poll, the model buttons and the `!opts` header now show the provider of each model (for example `anthropic · claude-opus-5-5` and `openrouter · claude-opus-5.5`), so the same model from two providers no longer gets the same label.
+
 ## [0.95.5] - 2026-12-22
 
 ### Fixed

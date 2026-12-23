@@ -1027,6 +1027,8 @@ func modelChoices(models []client.ModelInfo, current string, filtered bool) []zu
 		long := m.Name
 		if long == "" {
 			long = m.ID
+		} else if p := modelProvider(m.ID); p != "" && !strings.Contains(strings.ToLower(long), strings.ToLower(p)) {
+			long = p + " · " + long
 		}
 		out = append(out, zulipproto.Choice(modelLabel(m.ID), long, modelReply(m.ID)))
 	}
@@ -1036,16 +1038,32 @@ func modelChoices(models []client.ModelInfo, current string, filtered bool) []zu
 // modelReply is the message a model button sends.
 func modelReply(id string) string { return command.DisplaySigil + "model " + id }
 
-// modelLabel shortens a model id to something that fits on a button:
-// "anthropic/claude-opus-4-5" reads as "claude-opus-4-5". The full id
+// modelLabel shortens a model id to something that fits on a button,
+// and keeps the provider: "anthropic/claude-opus-4-5" reads as
+// "anthropic · claude-opus-4-5", and "openrouter/anthropic/claude-opus-4.5"
+// reads as "openrouter · claude-opus-4.5". Without the provider, the same
+// model from two providers gets two equal labels. The full id
 // is still in the button's reply and in the markdown line, so nothing
 // is hidden — this is only what a thumb has to hit.
 func modelLabel(id string) string {
 	if id == "" {
 		return "no model"
 	}
-	if i := strings.LastIndexByte(id, '/'); i >= 0 && i < len(id)-1 {
-		return id[i+1:]
+	i := strings.LastIndexByte(id, '/')
+	if i < 0 || i == len(id)-1 {
+		return id
 	}
-	return id
+	if p := modelProvider(id); p != "" {
+		return p + " · " + id[i+1:]
+	}
+	return id[i+1:]
+}
+
+// modelProvider is the first path segment of a model id, or "" if the
+// id has no provider.
+func modelProvider(id string) string {
+	if p, _, ok := strings.Cut(id, "/"); ok {
+		return p
+	}
+	return ""
 }

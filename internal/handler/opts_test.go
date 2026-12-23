@@ -207,7 +207,7 @@ func TestModelPollIsVotableAndSelfLabelling(t *testing.T) {
 	if !strings.Contains(question, "one") {
 		t.Fatalf("question %q does not name the current model", question)
 	}
-	if strings.Join(options, "|") != "one|two" {
+	if strings.Join(options, "|") != "a · one|b · two" {
 		t.Fatalf("options = %v, want the model labels current-first", options)
 	}
 	if got := hh.j.Convs()[0].PollID; got != id {
@@ -235,7 +235,7 @@ func TestAVoteChangesTheModel(t *testing.T) {
 	if pollMsg(hh) == poll {
 		t.Fatal("the pair was not repainted")
 	}
-	if got := panelBody(t, hh); !strings.Contains(got, "**⚙️ two**") {
+	if got := panelBody(t, hh); !strings.Contains(got, "**⚙️ b · two**") {
 		t.Fatalf("new panel does not show the new state: %q", got)
 	}
 }
@@ -598,7 +598,7 @@ func TestOptsNeverOffersAModelTheAgentLacks(t *testing.T) {
 	if len(options) != optsModelCap {
 		t.Fatalf("%d poll options, want the %d cap", len(options), optsModelCap)
 	}
-	if options[0] != "m4" {
+	if options[0] != "p · m4" {
 		t.Fatalf("current model is not first: %v", options)
 	}
 	for _, reply := range hh.j.Convs()[0].PollReplies {
@@ -643,7 +643,7 @@ func TestOptsShowsTheConversationsOwnModel(t *testing.T) {
 	hh.deliverDM(t, humanID, "!model b/two", humanID, botID)
 	hh.deliverDM(t, humanID, "!opts", humanID, botID)
 
-	if body := panelBody(t, hh); !strings.Contains(body, "**⚙️ two**") {
+	if body := panelBody(t, hh); !strings.Contains(body, "**⚙️ b · two**") {
 		t.Fatalf("panel header does not show the override: %q", body)
 	}
 	if body := panelBody(t, hh); !strings.Contains(body, "`!model b/two` ←") {
@@ -686,7 +686,7 @@ func TestKnobChangeReplacesThePanel(t *testing.T) {
 	if second == first {
 		t.Fatal("the panel was not replaced")
 	}
-	if got := hh.z.body(second); !strings.Contains(got, "**⚙️ two**") {
+	if got := hh.z.body(second); !strings.Contains(got, "**⚙️ b · two**") {
 		t.Fatalf("new panel does not show the new state: %q", got)
 	}
 	if added, _ := hh.z.reactions(); len(added) == 0 || !strings.HasSuffix(added[len(added)-1], ":"+optsAckEmoji) {
@@ -703,7 +703,7 @@ func TestTheAgentsOwnModelChangeUpdatesThePanel(t *testing.T) {
 	if err := hh.h.SetModelOverride(journal.DM([]int64{humanID, botID}).Token(), "b/two"); err != nil {
 		t.Fatalf("SetModelOverride: %v", err)
 	}
-	if got := panelBody(t, hh); !strings.Contains(got, "**⚙️ two**") {
+	if got := panelBody(t, hh); !strings.Contains(got, "**⚙️ b · two**") {
 		t.Fatalf("panel = %q", got)
 	}
 	if got := hh.z.count(); got != 2 {
@@ -1171,7 +1171,7 @@ func TestAmbiguousMAliasPostsTheNarrowedPair(t *testing.T) {
 	hh := filterHarness(t)
 	hh.deliverDM(t, humanID, "!m opus", humanID, botID)
 	_, options := pollWidget(t, hh, pollMsg(hh))
-	if !slices.Equal(options, []string{"opus-4-5", "GPT-5-opus"}) {
+	if !slices.Equal(options, []string{"a · opus-4-5", "b · GPT-5-opus"}) {
 		t.Fatalf("poll options = %v", options)
 	}
 	if _, ok := hh.h.modelOverride(hh.j.Convs()[0].ID); ok {
@@ -1221,7 +1221,7 @@ func TestModelOptionFallsBackToTheID(t *testing.T) {
 	hh.deliverDM(t, humanID, "!opts", humanID, botID)
 
 	// pollWidget fails the test if any option lacks a label.
-	if _, options := pollWidget(t, hh, pollMsg(hh)); options[0] != "one" {
+	if _, options := pollWidget(t, hh, pollMsg(hh)); options[0] != "a · one" {
 		t.Fatalf("options = %v", options)
 	}
 	if got := hh.j.Convs()[0].PollReplies; got[0] != "!model a/one" {
@@ -1231,13 +1231,33 @@ func TestModelOptionFallsBackToTheID(t *testing.T) {
 
 func TestModelLabel(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
-		{"anthropic/claude-opus-4-5", "claude-opus-4-5"},
+		{"anthropic/claude-opus-4-5", "anthropic · claude-opus-4-5"},
+		{"openrouter/anthropic/claude-opus-4.5", "openrouter · claude-opus-4.5"},
+		{"/x", "x"},
 		{"gpt-5", "gpt-5"},
 		{"provider/", "provider/"},
 		{"", "no model"},
 	} {
 		if got := modelLabel(tc.in); got != tc.want {
 			t.Fatalf("modelLabel(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestModelLabelDistinctProviders(t *testing.T) {
+	a := modelLabel("anthropic/claude-opus-5-5")
+	b := modelLabel("openrouter/anthropic/claude-opus-5-5")
+	if a == b {
+		t.Fatalf("same label %q for two providers", a)
+	}
+	cs := modelChoices([]client.ModelInfo{
+		{ID: "anthropic/m", Name: "M"},
+		{ID: "openrouter/x/m", Name: "OpenRouter: M"},
+		{ID: "bare", Name: "B"},
+	}, "", true)
+	for i, want := range []string{"anthropic · M", "OpenRouter: M", "B"} {
+		if !strings.Contains(fmt.Sprint(cs[i]), want) {
+			t.Fatalf("choice %d = %+v, want long %q", i, cs[i], want)
 		}
 	}
 }
@@ -1569,11 +1589,11 @@ func TestModelFilterPostsTheNarrowedPair(t *testing.T) {
 	// The POLL is narrowed, and case-insensitively, exactly as
 	// command.MatchModels matches.
 	question, options := pollWidget(t, hh, pollMsg(hh))
-	if !slices.Equal(options, []string{"opus-4-5", "GPT-5-opus"}) {
+	if !slices.Equal(options, []string{"a · opus-4-5", "b · GPT-5-opus"}) {
 		t.Fatalf("poll options = %v, want both opus models in agent order", options)
 	}
 	// The question says which question it is, and still says the state.
-	for _, want := range []string{"opus", "now: sonnet-4-5"} {
+	for _, want := range []string{"opus", "now: a · sonnet-4-5"} {
 		if !strings.Contains(question, want) {
 			t.Fatalf("poll question %q lacks %q", question, want)
 		}
@@ -1633,11 +1653,11 @@ func TestAFilteredPollDoesNotForceTheCurrentModelIn(t *testing.T) {
 	hh.deliverDM(t, humanID, "!model gpt", humanID, botID)
 
 	_, options := pollWidget(t, hh, pollMsg(hh))
-	if !slices.Equal(options, []string{"GPT-5-opus", "gpt-5-mini"}) {
+	if !slices.Equal(options, []string{"b · GPT-5-opus", "b · gpt-5-mini"}) {
 		t.Fatalf("poll options = %v, want only the match", options)
 	}
 	// Absent from the options, present in the question.
-	if q, _ := pollWidget(t, hh, pollMsg(hh)); !strings.Contains(q, "now: sonnet-4-5") {
+	if q, _ := pollWidget(t, hh, pollMsg(hh)); !strings.Contains(q, "now: a · sonnet-4-5") {
 		t.Fatalf("question %q does not say the state", q)
 	}
 	castVote(t, hh, humanID, pollMsg(hh), 0, 1)
@@ -1779,7 +1799,7 @@ func TestARepaintGoesBackToTheFullList(t *testing.T) {
 	if len(options) != 5 {
 		t.Fatalf("repainted options = %v, want the whole list back", options)
 	}
-	if options[0] != "opus-4-5" {
+	if options[0] != "a · opus-4-5" {
 		t.Fatalf("repainted options = %v, want the new current model pinned first", options)
 	}
 	if body := panelBody(t, hh); strings.Contains(body, "matching") {
