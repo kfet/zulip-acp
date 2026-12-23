@@ -1,8 +1,8 @@
 {
-  "zulip_acp": ">=0.95.0",
+  "zulip_acp": ">=0.95.1",
   "fir": ">=1.89.0",
   "exts": {
     "github.com/kfet/fir-exts": "e8cd24c0471010fe09da9808ba94642c10fdb50c"
   },
-  "resolved_at": "2026-12-22T17:23:24Z"
+  "resolved_at": "2026-12-23T02:48:18Z"
 }
