@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.96.0] - 2026-12-23
+
+### Changed
+- A side reply (an answer given while the main turn keeps running) now has a `↪ side reply · main turn still running` label, the answer in a quote block, and a footer that says plainly what happens to the main turn: no change, continues with this info, or stopping.
+
 ## [0.95.6] - 2026-12-23
 
 ### Changed

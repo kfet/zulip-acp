@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/kfet/acp-kit/interject"
@@ -56,7 +57,7 @@ func (h *Handler) interject(ctx context.Context, r routed, msgID int64) bool {
 			return
 		}
 		if live && rep.Text != "" {
-			h.reply(ctx, conv.Key, rep.Text+"\n\n"+rep.Tag())
+			h.reply(ctx, conv.Key, sideReply(rep))
 		}
 		switch rep.Action {
 		case interject.Inform:
@@ -77,4 +78,23 @@ func (h *Handler) interject(ctx context.Context, r routed, msgID int64) bool {
 func (h *Handler) turnRunning(key string) bool {
 	_, ok := h.convo.Active().Get(key)
 	return ok
+}
+
+// sideReply renders a side answer as a label, the answer in a Zulip
+// quote block, and the footer saying what happens to the main turn.
+// The fence is one backtick longer than any run in the answer so a
+// code block inside it nests.
+func sideReply(rep interject.Reply) string {
+	n, run := 3, 0
+	for _, c := range rep.Text {
+		if c != '`' {
+			run = 0
+			continue
+		}
+		if run++; run >= n {
+			n = run + 1
+		}
+	}
+	f := strings.Repeat("`", n)
+	return rep.Header() + "\n" + f + "quote\n" + rep.Text + "\n" + f + "\n" + rep.Tag()
 }

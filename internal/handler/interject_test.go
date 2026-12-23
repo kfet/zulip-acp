@@ -112,7 +112,7 @@ func TestInterjectAnswersWithoutStoppingTheTurn(t *testing.T) {
 	hh.h.Handle(context.Background(), busyMsg("how far along?"))
 	// ops tracks the side question; main still blocks, so wait on ops.
 	hh.h.ops.Wait()
-	if !strings.Contains(hh.z.lastBody(), "It is about half done.\n\n*(quick reply · answered)*") {
+	if !strings.Contains(hh.z.lastBody(), "↪ *side reply · main turn still running*\n```quote\nIt is about half done.\n```\n*(side reply · no change to the main turn)*") {
 		t.Fatalf("quick reply not posted: %q", hh.z.lastBody())
 	}
 	if n := hh.cancelCount(); n != 0 {
@@ -175,7 +175,7 @@ func TestInterjectAbortStopsMainOnly(t *testing.T) {
 	if p := agent.promptList(); len(p) != 1 {
 		t.Fatalf("prompts = %q, want only the main one", p)
 	}
-	if strings.Contains(hh.z.lastBody(), "quick reply") {
+	if strings.Contains(hh.z.lastBody(), "side reply") {
 		t.Fatalf("empty answer posted: %q", hh.z.lastBody())
 	}
 }
@@ -188,7 +188,7 @@ func TestInterjectNativeInformSteersRunningTurn(t *testing.T) {
 	if n := hh.cancelCount(); n != 0 || len(ij.ext) != 1 || ij.ext[0]["mode"] != "steer" {
 		t.Fatalf("cancels %d, ext %v", n, ij.ext)
 	}
-	if !strings.Contains(hh.z.lastBody(), "*(quick reply · told main)*") {
+	if !strings.Contains(hh.z.lastBody(), "*(side reply · main turn continues with this info)*") {
 		t.Fatalf("tag: %q", hh.z.lastBody())
 	}
 	close(agent.block)
@@ -337,5 +337,13 @@ func TestInterjectFallbackSkipsRetiredConv(t *testing.T) {
 	hh.idle(t)
 	if p := agent.promptList(); len(p) != 1 {
 		t.Fatalf("prompts = %q, want only the first", p)
+	}
+}
+
+func TestSideReplyNestsFence(t *testing.T) {
+	got := sideReply(interject.Reply{Text: "see\n```go\nx\n```", Action: interject.Abort})
+	want := "↪ *side reply · main turn still running*\n````quote\nsee\n```go\nx\n```\n````\n*(side reply · stopping the main turn)*"
+	if got != want {
+		t.Fatalf("%q", got)
 	}
 }
