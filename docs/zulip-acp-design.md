@@ -669,7 +669,13 @@ archive channel, so `!restore` still works and `:recycle:` does not. The archive
 conversation (`Conv.Archived`); its key is the origin. A topic archived before
 that record existed falls back to the retired conversations of the same name,
 and only when they all came from one channel — the old archive notice never
-named the origin. The old session is not resumed: a fresh conversation is
+named the origin. Several relays can share one archive channel, and each
+sees every trigger. So the by-name fallback applies only when the topic holds
+a message this bot sent (one `GET /messages` narrowed to the topic and the bot
+as sender), and with no record at all the relay stays silent unless that same
+read finds its own message; then it refuses. This keeps the non-owning relays
+quiet. Only relays that posted in a legacy topic can both match it; then
+the second move fails and says so. The old session is not resumed: a fresh conversation is
 minted at the restored key. When the destination already has a topic of that
 name, the move would merge them for good, so the relay asks first: `:recycle:`
 on its warning confirms, within the archive's TTL. See

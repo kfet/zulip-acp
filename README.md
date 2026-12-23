@@ -914,6 +914,12 @@ The relay records where each topic came from when it archives it. For a topic
 archived by an older release it uses the retired conversations of the same
 name, and refuses when they came from more than one channel.
 
+Several relays can share one archive channel. Each sees every `!restore` and
+`:recycle:`, but only the relay that archived the topic acts. A relay with no
+record of the topic stays silent, unless the topic holds a message it sent: then
+it says it cannot restore the topic. A relay uses the match by name only when it
+sent a message in the topic.
+
 To see `!restore` and `:recycle:`, the relay subscribes the bot to the archive
 channel at startup and does not narrow the event queue while archiving is on.
 Zulip sends reaction events only to the subscribers of a channel. The served set

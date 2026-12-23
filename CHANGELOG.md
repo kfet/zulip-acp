@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- When several relays share one archive channel, only the relay that archived a topic answers `!restore` and `:recycle:`. A relay with no record of the topic now stays silent, unless it sent a message in the topic; then it refuses as before. The match by name for topics archived by older releases applies only when the relay sent a message in the topic, so a relay that was never in the topic does not move it.
+
 ## [0.95.4] - 2026-12-22
 
 ### Changed

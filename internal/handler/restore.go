@@ -22,8 +22,16 @@
 // place the topic came from. A topic archived before that record
 // existed falls back to the retired conversations of the same name
 // (journal.Journal.Archived). The archive notice cannot help there: it
-// never named the source channel. With no answer, the restore refuses
-// and says so.
+// never named the source channel.
+//
+// # Shared archive channels
+//
+// Several relays can share one archive channel, and each sees every
+// trigger there. A relay acts on a by-name match only when the topic
+// holds a message it sent (postedIn), so a relay that was never in the
+// topic does not move it. With no record at all, a relay that never posted in the topic
+// stays silent: the topic belongs to another relay. A relay that did
+// post there refuses and says so.
 //
 // # What a restore does NOT do
 //
@@ -158,10 +166,17 @@ func (h *Handler) restoreTopic(ctx context.Context, topic, who string, merge boo
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), archiveTimeout)
 	defer cancel()
 	here := journal.Channel(h.cfg.ArchiveStreamID, topic)
-	conv, _, ok := h.cfg.Journal.Archived(h.cfg.ArchiveStreamID, topic)
-	if !ok {
+	conv, legacy, ok := h.cfg.Journal.Archived(h.cfg.ArchiveStreamID, topic)
+	switch {
+	case !ok && !h.postedIn(ctx, topic):
+		h.cfg.Logf("handler: not restoring %q: no record of it and no message of mine in it — another relay owns it", topic)
+		return
+	case !ok:
 		h.cfg.Logf("handler: cannot restore %q: no record of the channel it came from", topic)
 		h.reply(ctx, here, "I cannot restore this topic: I have no record of the channel it came from. Nothing was changed. Move the topic back by hand.")
+		return
+	case legacy && !h.postedIn(ctx, topic):
+		h.cfg.Logf("handler: not restoring %q: only a match by name, and no message of mine in it — another relay owns it", topic)
 		return
 	}
 	dest, destTopic := conv.Key.StreamID, conv.Key.Topic
@@ -212,6 +227,26 @@ func (h *Handler) restoreTopic(ctx context.Context, topic, who string, merge boo
 	}
 	h.cfg.Logf("handler: %s restored %q from #%s to #%s topic %q; %s stays retired, the next message starts a fresh conversation",
 		who, topic, h.cfg.ArchiveChannel, channel, destTopic, conv.ID)
+}
+
+// postedIn reports whether the archived topic holds a message this bot
+// sent. Several relays can share one archive channel, and each sees
+// every `!restore`; this one cheap read keeps a relay with no claim on
+// the topic silent. A failed read counts as no: a silent relay is
+// safer than two relays that move one topic.
+func (h *Handler) postedIn(ctx context.Context, topic string) bool {
+	narrow := append(zulipproto.TopicNarrow(h.cfg.ArchiveStreamID, topic), zulipproto.SenderNarrow(h.cfg.BotUserID))
+	msgs, err := h.cfg.Client.Messages(ctx, narrow, 1, 0)
+	if err != nil {
+		h.cfg.Logf("handler: looking for my messages in archived %q: %v", topic, err)
+		return false
+	}
+	for _, m := range msgs {
+		if m.SenderID == h.cfg.BotUserID {
+			return true
+		}
+	}
+	return false
 }
 
 // armRestore posts the merge warning in the archived topic and arms

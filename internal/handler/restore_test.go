@@ -182,8 +182,50 @@ func TestRestoreDisabledWithoutArchive(t *testing.T) {
 	}
 }
 
-func TestRestoreUnknownTopic(t *testing.T) {
+// ownMessage makes the bot's probe of an archived topic find its own
+// message.
+func (hh *harness) ownMessage() {
+	hh.z.mu.Lock()
+	defer hh.z.mu.Unlock()
+	hh.z.history = []zulipproto.Message{{ID: 77, SenderID: botID}}
+}
+
+func TestRestoreUnknownTopicIsSilent(t *testing.T) {
 	hh, _ := archiveHarness(t, nil)
+	sent := hh.z.lastID()
+	hh.z.mu.Lock()
+	hh.z.history = []zulipproto.Message{{ID: 77, SenderID: humanID}}
+	hh.z.mu.Unlock()
+	hh.sayInArchive(t, humanID, "never archived", "!restore")
+	if hh.z.lastID() != sent {
+		t.Fatalf("a relay with no claim replied %q", hh.z.lastBody())
+	}
+	if len(hh.z.moved()) != 0 {
+		t.Fatal("moved an unknown topic")
+	}
+	if !hh.logged("another relay owns it") {
+		t.Fatal("no log")
+	}
+	if hh.z.narrowCalls() != 1 {
+		t.Fatalf("probes = %d, want 1", hh.z.narrowCalls())
+	}
+}
+
+func TestRestoreUnknownTopicProbeFails(t *testing.T) {
+	hh, _ := archiveHarness(t, nil)
+	sent := hh.z.lastID()
+	hh.z.mu.Lock()
+	hh.z.historyErr = errors.New("down")
+	hh.z.mu.Unlock()
+	hh.sayInArchive(t, humanID, "never archived", "!restore")
+	if hh.z.lastID() != sent || !hh.logged("looking for my messages") {
+		t.Fatal("a failed probe did not keep the relay silent")
+	}
+}
+
+func TestRestoreUnknownTopicWithOwnMessage(t *testing.T) {
+	hh, _ := archiveHarness(t, nil)
+	hh.ownMessage()
 	hh.sayInArchive(t, humanID, "never archived", "!restore")
 	if body := hh.z.lastBody(); !strings.Contains(body, "no record of the channel") {
 		t.Fatalf("reply = %q", body)
@@ -200,8 +242,34 @@ func TestRestoreLegacyArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	hh.ownMessage()
 	hh.sayInArchive(t, humanID, "t", "!restore")
 	assertRestored(t, hh, old)
+}
+
+func TestRestoreLegacyArchiveWithoutOwnMessage(t *testing.T) {
+	hh, _ := archiveHarness(t, nil)
+	if _, _, err := hh.j.RetireGone(journal.Channel(4, "t")); err != nil {
+		t.Fatal(err)
+	}
+	sent := hh.z.lastID()
+	hh.sayInArchive(t, humanID, "t", "!restore")
+	if len(hh.z.moved()) != 0 || hh.z.lastID() != sent {
+		t.Fatal("a relay with only a match by name acted")
+	}
+	if !hh.logged("only a match by name") {
+		t.Fatal("no log")
+	}
+}
+
+func TestRestoreOwnedNeedsNoProbe(t *testing.T) {
+	hh, conv := archivedHarness(t, nil)
+	reads := hh.z.narrowCalls()
+	hh.sayInArchive(t, humanID, "t", "!restore")
+	if hh.z.narrowCalls() != reads {
+		t.Fatal("a recorded archive probed for own messages")
+	}
+	assertRestored(t, hh, conv)
 }
 
 func TestRestoreToAnUnservedChannel(t *testing.T) {
