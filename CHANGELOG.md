@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- acp-kit v0.59.0: `!login` accepts a unique provider-name prefix (`!login anth` → anthropic).
+
 ## [0.95.3] - 2026-12-22
 
 ### Fixed
