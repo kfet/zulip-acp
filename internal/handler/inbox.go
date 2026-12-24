@@ -363,7 +363,7 @@ func (h *Handler) renderAttachments(results []ingested) (string, []acp.ContentBl
 		}
 		line := fmt.Sprintf("- %s — local path: %s (%s, %s). Zulip link: %s",
 			r.name, r.local, r.mime, humanBytes(int64(r.size)), r.ref.Path)
-		if inline && inlineLeft > 0 && imagelike(r.mime, r.data) {
+		if imageType, ok := inlineImageType(r.mime, r.data); inline && inlineLeft > 0 && ok {
 			// Downscale FIRST, then charge the budget. The pixel
 			// ceiling is not an optimisation, it is what keeps the
 			// request legal (see internal/imagefit), and a photo that
@@ -380,7 +380,7 @@ func (h *Handler) renderAttachments(results []ingested) (string, []acp.ContentBl
 			// cost as the ten 20 MB downloads the relay already
 			// permits, on the turn of the conversation that asked
 			// for it.
-			data, mimeType := imagefit.Fit(r.data, r.mime, h.cfg.MaxInlineImagePixels)
+			data, mimeType := imagefit.Fit(r.data, imageType, h.cfg.MaxInlineImagePixels)
 			if len(data) <= inlineImageMax && len(data) <= inlineLeft {
 				inlineLeft -= len(data)
 				blocks = append(blocks, acp.ImageBlock(base64.StdEncoding.EncodeToString(data), mimeType))
@@ -487,29 +487,35 @@ func safeName(name string) string {
 	return name
 }
 
-// imagelike reports whether an attachment may be considered for an
-// inline ContentBlock::Image. It is a TYPE test only — the byte
-// budget is applied afterwards, against the downscaled copy.
+// inlineImageType decides whether an attachment may be considered for an
+// inline ContentBlock::Image, and the type its block is tagged with. It is a
+// TYPE test only: the byte budget is applied afterwards, against the
+// downscaled copy.
 //
-// The declared type is not enough on its own. Zulip stores and serves
-// back the Content-Type declared at UPLOAD, verbatim — see
-// zulipproto's package comment — so "image/png" is a claim made by
-// whoever posted the file, and anyone in the realm could use it to put
-// megabytes of arbitrary bytes into the agent's context window. The
-// bytes must AGREE: net/http's sniffer has to call it an image too.
-func imagelike(mimeType string, data []byte) bool {
-	if !strings.HasPrefix(mimeType, "image/") {
-		return false
+// The declared type is not enough on its own. Zulip stores and serves back the
+// Content-Type declared at UPLOAD, verbatim (see zulipproto's package comment),
+// so "image/png" is a claim made by whoever posted the file. Anyone in the
+// realm could use it to put megabytes of arbitrary bytes into the agent's
+// context window.
+//
+// The tag comes from the bytes. A provider rejects the whole request when the
+// tag and the bytes disagree (a JPEG saved as .png), and the block stays in the
+// session, so every later turn fails too. For the same reason only the four
+// types that every provider accepts are inlined. The agent still gets the local
+// path of any other file.
+func inlineImageType(declared string, data []byte) (string, bool) {
+	if !strings.HasPrefix(declared, "image/") {
+		return "", false
 	}
-	head := data
-	if len(head) > 512 {
-		head = head[:512]
+	switch t := http.DetectContentType(data); t {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return t, true
 	}
-	return strings.HasPrefix(http.DetectContentType(head), "image/")
+	return "", false
 }
 
-// attachMIME decides the type reported to the agent — and, for an
-// image, the type the content block is tagged with.
+// attachMIME decides the type reported to the agent in the prompt text.
+// inlineImageType decides the tag of an image block.
 //
 // The server's Content-Type is preferred because Zulip serves back the
 // type declared at upload, which is what the sender's client actually

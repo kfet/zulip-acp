@@ -840,6 +840,27 @@ func TestInboundLyingContentTypeIsNotInlined(t *testing.T) {
 	}
 }
 
+// TestInlineImageType: a wrong tag makes the provider reject the request, and
+// the block stays in the session, so every later turn fails too.
+func TestInlineImageType(t *testing.T) {
+	for _, tc := range []struct {
+		name, declared, data, want string
+	}{
+		{"jpeg declared as png", "image/png", "\xff\xd8\xff\xe0\x00\x10JFIF", "image/jpeg"},
+		{"png", "image/png", "\x89PNG\r\n\x1a\n", "image/png"},
+		{"bmp is not accepted by every provider", "image/bmp", "BM000000", ""},
+		{"text declared as png", "image/png", "not an image", ""},
+		{"image declared as a file", "application/pdf", "\x89PNG\r\n\x1a\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := inlineImageType(tc.declared, []byte(tc.data))
+			if got != tc.want || ok != (tc.want != "") {
+				t.Fatalf("inlineImageType = %q %v, want %q", got, ok, tc.want)
+			}
+		})
+	}
+}
+
 // --- pixel ceiling -------------------------------------------------------
 
 // realPNG is a decodable image of the given size, unlike pngBytes,
