@@ -82,6 +82,10 @@ type Agent interface {
 	// SetConfigOption sets one ACP session config option. It backs the
 	// session settings such as `!think` (settings.go).
 	SetConfigOption(ctx context.Context, sid acp.SessionId, configID, value string) error
+	// SessionOptions refreshes the model list from one session. A
+	// conversation that follows a selector uses it at each turn, to see
+	// a model that shipped after the session started.
+	SessionOptions(ctx context.Context, cwd string, sid acp.SessionId) ([]acp.SessionConfigOption, error)
 	// CurrentModel is the model one session is running. The footer
 	// names it; Models' current is process-wide and names whichever
 	// session was opened last.
@@ -430,6 +434,10 @@ type Config struct {
 	QuickModels     []QuickModel
 	QuickMenuEmoji  string
 	QuickSweepEmoji string
+
+	// DefaultModel is the model of every conversation with no choice of
+	// its own, an exact id or a selector. Empty = the agent's default.
+	DefaultModel string
 
 	// Routes maps a channel id to the route of its new topics. Only
 	// routes between two channels are here. See routes.go.
@@ -1703,7 +1711,6 @@ func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string,
 	defer sess.Mu.Unlock()
 	h.cfg.Sessions.Touch(sess)
 	h.syncTitle(lctx, sess.SessionID, conv.Key.Topic)
-	h.applyDefaultModel(conv.ID)
 	h.convo.ApplyModel(ctx, conv.ID, sess.SessionID)
 	h.applySettings(ctx, conv.ID, sess.SessionID)
 	h.resolveModelInfo(sink, sess.SessionID)

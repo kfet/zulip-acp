@@ -825,9 +825,7 @@ func (h *Handler) panelState(key journal.Key, filter string) (matched []client.M
 	models, effective := h.models()
 	conv, engaged := h.cfg.Journal.Lookup(key)
 	if engaged {
-		if id, set := h.modelOverride(conv.ID); set {
-			effective = id
-		}
+		effective = h.convo.EffectiveModel(conv.ID)
 	}
 	// One matcher, shared with acp-kit's `!model <filter>` prose. If
 	// this invented its own substring or case rule, the poll and the

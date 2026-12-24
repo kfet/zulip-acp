@@ -506,6 +506,7 @@ omitted only when `"dms": true` makes it a DM-only relay).
 | `catchup_max_age_seconds` | `86400` | after a cold start, answer messages posted while the relay was down, one collapsed turn per topic; older ones get a one-line notice. `0` = off |
 | `archive_channel` | `archive` | channel a topic is **moved** to by the `:wastebasket:` reaction or `!archive`; must be a channel the relay does **not** list in `channels`; the relay subscribes the bot to it but never serves it. `""` disables. See below |
 | `delete` | none | a second bot that performs the topic delete confirmed by `:fire:` (or `delete.emoji`), so the relay bot need not be admin. See [Deleting without an admin relay bot](#deleting-without-an-admin-relay-bot-delete) |
+| `default_model` | none | the model of every topic with no choice of its own: an exact id or a selector such as `anthropic/claude-opus-*`, resolved at each turn |
 | `quick_models` | none | the **emoji model switcher**: up to 5 `{"emoji","model","label"}` entries. See below |
 | `quick_models_menu_emoji` | `gear` | reaction that opens the switcher menu |
 | `quick_models_sweep_emoji` | `www` | reaction on a switch confirmation that applies it to all sessions |
@@ -718,9 +719,21 @@ result: `Anthropic sub · Opus → anthropic-sub/claude-opus-5-6`.
 
 Dated ids and variants (`-fast`, `:batch`) do not match, unless the selector
 names the variant (`claude-opus-*:batch`). `!model` and the agent's `set_model`
-tool accept selectors too. A topic stores the exact id, so it does not change
-model when a new one ships; tap again to move it. After a sweep the default
-keeps the selector, so new topics get the newest model.
+tool accept selectors too.
+
+**No tap is needed for a new model.** The relay resolves a selector at the
+start of each turn. When a newer model is in the agent's list, the topic moves
+to it on its next turn. Set `default_model` to a selector and every topic, old
+or new, follows it:
+
+```json
+"default_model": "anthropic/claude-opus-*"
+```
+
+The order is: the topic's own choice (`!model`, an entry emoji, `set_model`),
+then the model applied to all sessions with `:www:`, then `default_model`, then
+the agent's default. An exact id is a pin and does not move. When a selector
+matches nothing, the topic keeps its model and the relay logs it.
 
 1. React `:gear:` on any relay message. The relay posts a menu with the
    current model and one line per entry, and pre-adds every entry's emoji.
@@ -729,8 +742,8 @@ keeps the selector, so new topics get the newest model.
    confirmation and pre-adds `:www:` to it.
 3. Tap `:www:` on that confirmation. Every conversation switches — an idle one
    on its next turn, a running one when its current turn ends; nothing is
-   cancelled — and the model becomes the default for new topics. The default
-   is kept in `quick_default_model` in the state directory.
+   cancelled. It clears each topic's own choice and becomes the default of all
+   topics, old and new. The default is kept in `quick_default_model` in the state directory.
 
 Only allowlisted humans count, only on the relay's own messages, and removing a
 reaction does nothing. The switcher works when `"reactions": false` too. At

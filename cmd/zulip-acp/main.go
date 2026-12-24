@@ -845,6 +845,7 @@ func main() {
 		QuickModels:     quickModels(cfg.QuickModels),
 		QuickMenuEmoji:  cfg.GetQuickModelsMenuEmoji(),
 		QuickSweepEmoji: cfg.GetQuickModelsSweepEmoji(),
+		DefaultModel:    cfg.DefaultModel,
 		Apps:            appObserver,
 		Logf:            log.Printf,
 	})

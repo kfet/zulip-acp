@@ -842,6 +842,10 @@ func (a *fakeAgent) Models() ([]client.ModelInfo, string) {
 }
 
 // SetModel records every model selection as "<sessionID>=<modelID>".
+func (a *fakeAgent) SessionOptions(context.Context, string, acp.SessionId) ([]acp.SessionConfigOption, error) {
+	return nil, nil
+}
+
 func (a *fakeAgent) SetModel(_ context.Context, sid acp.SessionId, modelID string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

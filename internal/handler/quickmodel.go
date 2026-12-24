@@ -10,16 +10,16 @@ package handler
 //   - a shortlist emoji on a relay message switches THIS conversation
 //     from its next turn — the same SetModelOverride path `!model`
 //     takes — and posts a confirmation with the sweep emoji pre-added;
-//   - the sweep emoji (default :www:) on that confirmation applies the
-//     same model to every conversation and makes it the default for new
-//     ones. An idle session takes it on its next turn, a running one
+//   - the sweep emoji (default :www:) on that confirmation makes the
+//     same model the default of every conversation, old and new. An idle session takes it on its next turn, a running one
 //     after its current turn ends. Nothing is cancelled.
 //
 // An entry's model may be a selector ("anthropic/claude-opus-*", see
 // command.LatestModel). It is resolved against the agent's live list at
-// each use: the menu, the tap and the sweep. A conversation always gets
-// the exact id, so it does not change model when a new one ships; the
-// swept default keeps the selector, so new topics get the newest.
+// each use. Overrides and the default keep the selector, so a conversation
+// moves to a newer model by itself, on its first turn after the agent
+// lists it. No tap is needed, and with the default_model config key not
+// even the first one.
 //
 // The relay does all of it. None of these reactions reach the agent,
 // and a removal is consumed and does nothing: a bot cannot put a
@@ -48,8 +48,8 @@ type QuickModel struct {
 	Label string
 }
 
-// quickDefaultFile holds the model a sweep made the default for new
-// conversations, under the session state directory.
+// quickDefaultFile holds the model a sweep made the default, under the
+// session state directory. It wins over the default_model config key.
 const quickDefaultFile = "quick_default_model"
 
 func (q QuickModel) label() string {
@@ -225,45 +225,49 @@ func (h *Handler) quickSwitch(ctx context.Context, conv journal.Conv, q QuickMod
 }
 
 // switchModel sets the override of one conversation from a configured
-// model and returns the exact id it became.
+// model and returns the exact id that is now. A selector is kept.
 func (h *Handler) switchModel(conv journal.Conv, model string) (string, error) {
 	models, _ := h.models()
 	id, err := resolveModel(models, model)
 	if err != nil {
 		return "", err
 	}
-	return id, h.SetModelOverride(conv.Key.Token(), id)
+	return id, h.SetModelOverride(conv.Key.Token(), model)
 }
 
-// quickSweep applies model to every live conversation, as the exact id
-// it resolves to now, and makes model itself the default for new ones.
+// quickSweep makes model the default of every conversation, old and new:
+// it saves the default, then clears each conversation's own choice.
 //
-// The overrides are applied lazily at the start of each conversation's
-// next turn (convo.Manager.ApplyModel), which is exactly the wanted
-// behaviour: an idle session switches on its next turn and a running
+// Nothing is copied into a conversation, so all of them keep following the
+// default. Each takes it at the start of its next turn
+// (convo.Manager.ApplyModel): an idle session on its next turn, a running
 // one after its current turn ends. Nothing is cancelled. Only THIS
-// conversation goes through SetModelOverride; the others are set
-// directly, because that path repaints the options panel and a sweep
-// must not re-post a panel into every topic that has one.
+// conversation has its options panel repainted; a sweep must not re-post a
+// panel into every topic that has one.
 func (h *Handler) quickSweep(ctx context.Context, conv journal.Conv, model string) {
-	id, err := h.switchModel(conv, model)
+	models, _ := h.models()
+	id, err := resolveModel(models, model)
+	if err == nil {
+		err = h.setDefaultModel(model)
+	}
 	if err != nil {
+		h.cfg.Logf("handler: applying %s to all sessions: %v", model, err)
 		h.reply(ctx, conv.Key, fmt.Sprintf("Cannot apply to all sessions: %v", err))
 		return
 	}
-	n := 1
+	n := 0
 	for _, c := range h.cfg.Journal.Convs() {
-		if c.Retired || c.ID == conv.ID {
+		if c.Retired {
 			continue
 		}
-		// Set keeps the choice in memory even when persisting it
-		// fails, and convo already logs that failure.
-		_ = h.convo.Overrides().Set(c.ID, id)
+		// Set clears the choice in memory even when persisting that
+		// fails.
+		if err := h.convo.Overrides().Set(c.ID, ""); err != nil {
+			h.cfg.Logf("handler: clearing the model choice of %s: %v", c.ID, err)
+		}
 		n++
 	}
-	if err := h.setDefaultModel(model); err != nil {
-		h.cfg.Logf("handler: persisting the default model: %v", err)
-	}
+	h.refreshPanel(ctx, conv.Key)
 	label := id
 	emoji := h.cfg.QuickSweepEmoji
 	for _, q := range h.cfg.QuickModels {
@@ -272,7 +276,7 @@ func (h *Handler) quickSweep(ctx context.Context, conv journal.Conv, model strin
 			break
 		}
 	}
-	h.cfg.Logf("handler: swept %d conversation(s) to %s", n, id)
+	h.cfg.Logf("handler: swept %d conversation(s) to %s (%s)", n, model, id)
 	h.reply(ctx, conv.Key, fmt.Sprintf(":%s: → **%s** for all %d session(s) and new topics; a running turn switches when it ends.", emoji, label, n))
 }
 
@@ -281,16 +285,22 @@ func (h *Handler) defaultModelPath() string {
 	return filepath.Join(h.cfg.Sessions.StateDir(), quickDefaultFile)
 }
 
-// defaultModel returns the swept default, an exact id or a selector, or "" when there is none.
+// defaultModel is the model of every conversation with no choice of its
+// own, an exact id or a selector: the swept one, else the configured
+// default_model, else "" for the agent's default. It backs
+// convo.Config.DefaultModel, which reads it at each turn.
 func (h *Handler) defaultModel() string {
-	b, err := os.ReadFile(h.defaultModelPath())
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			h.cfg.Logf("handler: reading the default model: %v", err)
-		}
-		return ""
+	if len(h.cfg.QuickModels) == 0 {
+		return h.cfg.DefaultModel
 	}
-	return strings.TrimSpace(string(b))
+	b, err := os.ReadFile(h.defaultModelPath())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		h.cfg.Logf("handler: reading the default model: %v", err)
+	}
+	if m := strings.TrimSpace(string(b)); m != "" {
+		return m
+	}
+	return h.cfg.DefaultModel
 }
 
 func (h *Handler) setDefaultModel(model string) error {
@@ -299,29 +309,4 @@ func (h *Handler) setDefaultModel(model string) error {
 		return err
 	}
 	return os.Rename(tmp, h.defaultModelPath())
-}
-
-// applyDefaultModel gives a conversation with no model choice of its
-// own the swept default. It runs at the start of each turn, before the
-// override is pushed to the session, so a new topic starts on it.
-func (h *Handler) applyDefaultModel(convID string) {
-	if len(h.cfg.QuickModels) == 0 {
-		return
-	}
-	if _, ok := h.modelOverride(convID); ok {
-		return
-	}
-	def := h.defaultModel()
-	if def == "" {
-		return
-	}
-	// The agent may have stopped offering it since the sweep. A dead
-	// override would fail on every turn of every new topic.
-	models, _ := h.models()
-	id, err := resolveModel(models, def)
-	if err != nil {
-		h.cfg.Logf("handler: WARN the swept default model is not usable: %v", err)
-		return
-	}
-	_ = h.convo.Overrides().Set(convID, id)
 }

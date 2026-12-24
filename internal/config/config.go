@@ -567,6 +567,14 @@ type Config struct {
 	// collapsed spoiler, so the agent must not offer it there.
 	Widgets bool `json:"widgets,omitempty"`
 
+	// DefaultModel is the model of every topic that has no model choice of
+	// its own: an exact id, or a selector for the newest model of a family
+	// such as "anthropic/claude-opus-*". The relay resolves it at each
+	// turn, so all topics move to a newer model by themselves. A model
+	// applied to all sessions with QuickModelsSweepEmoji wins over it.
+	// Unset = the agent's own default.
+	DefaultModel string `json:"default_model,omitempty"`
+
 	// QuickModels is the emoji model switcher: a short list of
 	// provider/account/model combos, each bound to one emoji. A
 	// reaction with QuickModelsMenuEmoji on any relay message posts a
@@ -1223,10 +1231,13 @@ func (c *Config) GetQuickModelsSweepEmoji() string {
 
 // validateQuickModels rejects a shortlist that would be ambiguous on a
 // phone: a duplicate emoji, an emoji that already is a relay control,
-// or an entry with no model. Whether the agent offers each model is
+// or an entry with no model. It also checks default_model. Whether the agent offers each model is
 // known only at run time; the menu marks an unknown one and a tap on it
 // is refused with the reason.
 func (c *Config) validateQuickModels() error {
+	if strings.Count(c.DefaultModel, "*") > 1 {
+		return fmt.Errorf("default_model %q has more than one '*'", c.DefaultModel)
+	}
 	if len(c.QuickModels) > MaxQuickModels {
 		return fmt.Errorf("quick_models: %d entries, the maximum is %d", len(c.QuickModels), MaxQuickModels)
 	}

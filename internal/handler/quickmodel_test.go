@@ -53,6 +53,17 @@ func (hh *harness) hasReaction(id int64, emoji string) bool {
 	return false
 }
 
+// effective is the exact model a topic runs, from its own choice or the
+// default.
+func (hh *harness) effective(t *testing.T, topic string) string {
+	t.Helper()
+	conv, ok := hh.j.Lookup(journal.Channel(4, topic))
+	if !ok {
+		t.Fatalf("no conversation in %q", topic)
+	}
+	return hh.h.convo.EffectiveModel(conv.ID)
+}
+
 func (hh *harness) override(t *testing.T, topic string) string {
 	t.Helper()
 	conv, ok := hh.j.Lookup(journal.Channel(4, topic))
@@ -122,7 +133,7 @@ func TestQuickMenuSwitchAndSweep(t *testing.T) {
 	if got := hh.z.body(hh.z.lastID()); !strings.Contains(got, ":fish: → **Sakana · Ultra** for all 2 session(s) and new topics") {
 		t.Fatalf("sweep result = %q", got)
 	}
-	if got := hh.override(t, "u"); got != "sakana/ultra" {
+	if got := hh.effective(t, "u"); got != "sakana/ultra" || hh.override(t, "t") != "" {
 		t.Fatalf("sweep did not reach topic u: %q", got)
 	}
 	if len(hh.a.prompted()) != prompts {
@@ -137,7 +148,7 @@ func TestQuickMenuSwitchAndSweep(t *testing.T) {
 
 	// A new topic starts on the swept default, and the session gets it.
 	hh.deliver(t, "v", mention("hi"))
-	if got := hh.override(t, "v"); got != "sakana/ultra" {
+	if got := hh.effective(t, "v"); got != "sakana/ultra" {
 		t.Fatalf("new topic override = %q", got)
 	}
 	found := false
@@ -230,14 +241,13 @@ func TestQuickSweepUnlistedModel(t *testing.T) {
 	// A confirmation is bound to a model, not an entry; a sweep of a
 	// model no entry names still reports it, under the sweep emoji.
 	hh, own := quickHarness(t, false)
-	conv, _ := hh.j.Lookup(journal.Channel(4, "t"))
 	hh.h.quickConfirms.put(own, "astra/best")
 	hh.h.cfg.QuickModels = testQuick[:2]
 	hh.qtap(own, "www")
 	if got := hh.z.body(hh.z.lastID()); !strings.Contains(got, ":www: → **astra/best** for all 1 session(s)") {
 		t.Fatalf("reply = %q", got)
 	}
-	if id, _ := hh.h.modelOverride(conv.ID); id != "astra/best" {
+	if id := hh.effective(t, "t"); id != "astra/best" {
 		t.Fatalf("override = %q", id)
 	}
 }
@@ -274,7 +284,7 @@ func TestQuickDefaultModelFile(t *testing.T) {
 	if hh.h.defaultModel() != "" || !hh.logged("reading the default model") {
 		t.Fatal("unreadable default not reported")
 	}
-	// An unwritable state dir fails the default, not the sweep.
+	// An unwritable state dir refuses the sweep and says so.
 	hh.qtap(own, "fish")
 	confirm := hh.z.lastID()
 	if err := os.Remove(path); err != nil {
@@ -286,8 +296,8 @@ func TestQuickDefaultModelFile(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	hh.qtap(confirm, "www")
-	if !hh.logged("persisting the default model") {
-		t.Fatal("default write failure not logged")
+	if got := hh.z.body(hh.z.lastID()); !strings.Contains(got, "Cannot apply to all sessions") || !hh.logged("applying sakana/ultra to all sessions") {
+		t.Fatalf("default write failure not reported: %q", got)
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -308,9 +318,8 @@ func TestQuickOffIgnoresEverything(t *testing.T) {
 	if hh.h.quickReaction(context.Background(), journal.Conv{}, reactionEvent(humanID, 1, "gear", zulipproto.ReactionAdd), nil) {
 		t.Fatal("consumed with the switcher off")
 	}
-	hh.h.applyDefaultModel("c1")
-	if _, ok := hh.h.modelOverride("c1"); ok {
-		t.Fatal("default applied with the switcher off")
+	if got := hh.h.defaultModel(); got != "" {
+		t.Fatalf("default = %q", got)
 	}
 }
 
@@ -366,7 +375,7 @@ func TestQuickDefaultNoLongerOffered(t *testing.T) {
 	if got := hh.override(t, "w"); got != "" {
 		t.Fatalf("a dead default was applied: %q", got)
 	}
-	if !hh.logged("WARN the swept default model is not usable") {
+	if !hh.logged("default model: unknown model") {
 		t.Fatal("no warning")
 	}
 }
@@ -395,29 +404,90 @@ func TestQuickSelector(t *testing.T) {
 	if got := hh.z.body(confirm); !strings.Contains(got, "→ **Opus → `anthropic/claude-opus-5-6`** for this topic") {
 		t.Fatalf("confirm = %s", got)
 	}
-	if got := hh.override(t, "t"); got != "anthropic/claude-opus-5-6" {
-		t.Fatalf("override = %q, want the exact id", got)
+	if got := hh.override(t, "t"); got != "anthropic/claude-opus-*" {
+		t.Fatalf("override = %q, want the selector", got)
 	}
 	hh.qtap(own, "gear")
 	if got := hh.z.body(hh.z.lastID()); !strings.Contains(got, "now: :brain: Opus → `anthropic/claude-opus-5-6`") {
 		t.Fatalf("menu = %s", got)
 	}
 
+	// A newer model ships: the topic moves with no tap.
+	hh.setModels("anthropic/claude-opus-5-6", "anthropic/claude-opus-6")
+	hh.deliver(t, "t", mention("again"))
+	if got := hh.a.setModel[len(hh.a.setModel)-1]; !strings.HasSuffix(got, "=anthropic/claude-opus-6") {
+		t.Fatalf("set model = %v", hh.a.setModel)
+	}
+
 	hh.deliver(t, "u", mention("hi"))
 	hh.qtap(confirm, "www")
-	if got := hh.override(t, "u"); got != "anthropic/claude-opus-5-6" {
-		t.Fatalf("swept override = %q", got)
-	}
 	if got := hh.h.defaultModel(); got != "anthropic/claude-opus-*" {
 		t.Fatalf("default = %q, want the selector", got)
 	}
+	hh.setModels("anthropic/claude-opus-6", "anthropic/claude-opus-7")
+	for _, topic := range []string{"t", "u", "new"} {
+		hh.deliver(t, topic, mention("hi"))
+		if got := hh.effective(t, topic); got != "anthropic/claude-opus-7" || hh.override(t, topic) != "" {
+			t.Fatalf("%s = %q, override %q", topic, got, hh.override(t, topic))
+		}
+	}
+}
 
-	// A newer model ships: a new topic gets it, an old one keeps its own.
-	hh.setModels("anthropic/claude-opus-5-6", "anthropic/claude-opus-6")
-	hh.deliver(t, "new", mention("hi"))
-	hh.deliver(t, "u", mention("again"))
-	if n, u := hh.override(t, "new"), hh.override(t, "u"); n != "anthropic/claude-opus-6" || u != "anthropic/claude-opus-5-6" {
-		t.Fatalf("new = %q, old = %q", n, u)
+// TestDefaultModelNeedsNoTap: with default_model in the config, every topic
+// follows the newest model and nobody touches the switcher.
+func TestDefaultModelNeedsNoTap(t *testing.T) {
+	for _, quick := range []bool{true, false} {
+		hh, _ := quickHarness(t, false)
+		if !quick {
+			hh.h.cfg.QuickModels = nil
+		}
+		hh.h.cfg.DefaultModel = "anthropic/claude-opus-*"
+		hh.setModels("anthropic/claude-opus-5-6")
+		hh.deliver(t, "t", mention("hi"))
+		hh.setModels("anthropic/claude-opus-5-6", "anthropic/claude-opus-6")
+		hh.deliver(t, "t", mention("again"))
+		if n := len(hh.a.setModel); n != 2 || !strings.HasSuffix(hh.a.setModel[0], "=anthropic/claude-opus-5-6") || !strings.HasSuffix(hh.a.setModel[1], "=anthropic/claude-opus-6") {
+			t.Fatalf("quick=%v: set model = %v", quick, hh.a.setModel)
+		}
+		if got := hh.override(t, "t"); got != "" {
+			t.Fatalf("the default was copied into the topic: %q", got)
+		}
+		// A branch follows the default too.
+		hh.h.inheritModel(journal.Channel(4, "t"), "child")
+		if got, ok := hh.h.modelOverride("child"); ok {
+			t.Fatalf("child got a copy: %q", got)
+		}
+	}
+}
+
+func TestQuickSweepClearFailureLogged(t *testing.T) {
+	hh, own := quickHarness(t, false)
+	hh.qtap(own, "fish")
+	confirm := hh.z.lastID()
+	path := filepath.Join(filepath.Dir(hh.h.defaultModelPath()), "model_overrides.json")
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A retired conversation is not counted.
+	hh.deliver(t, "u", mention("hi"))
+	if err := hh.h.ResetSession(journal.Channel(4, "u").Token()); err != nil {
+		t.Fatal(err)
+	}
+	live := 0
+	for _, c := range hh.j.Convs() {
+		if !c.Retired {
+			live++
+		}
+	}
+	if live == len(hh.j.Convs()) {
+		t.Fatal("no retired conversation")
+	}
+	hh.qtap(confirm, "www")
+	if !hh.logged("clearing the model choice") || hh.override(t, "t") != "" {
+		t.Fatal("clear failure not logged, or the choice is still there")
+	}
+	if got := hh.z.body(hh.z.lastID()); !strings.Contains(got, "for all "+strconv.Itoa(live)+" session(s)") {
+		t.Fatalf("sweep result = %q", got)
 	}
 }
 

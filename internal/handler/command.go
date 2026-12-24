@@ -507,14 +507,15 @@ func (h *Handler) newConvo() (*convo.Manager, error) {
 		cfg.Commands.AddHelp(update.HelpLine)
 	}
 	return convo.New(convo.Config{
-		Store:      &convo.FileStore{Path: filepath.Join(cfg.Sessions.StateDir(), "model_overrides.json")},
-		Agent:      zulipAgent{h},
-		Sessions:   sessionsLen{cfg.Sessions, cfg.Journal},
-		Broker:     cfg.Commands,
-		NoCommands: cfg.Commands == nil,
-		Poster:     h,
-		Scheduler:  h,
-		Mode:       convo.Supersede,
+		Store:        &convo.FileStore{Path: filepath.Join(cfg.Sessions.StateDir(), "model_overrides.json")},
+		Agent:        zulipAgent{h},
+		DefaultModel: h.defaultModel,
+		Sessions:     sessionsLen{cfg.Sessions, cfg.Journal},
+		Broker:       cfg.Commands,
+		NoCommands:   cfg.Commands == nil,
+		Poster:       h,
+		Scheduler:    h,
+		Mode:         convo.Supersede,
 		Liveness: convo.ProgressClock{
 			NoProgressTimeout: cfg.NoProgressTimeout,
 			MaxTurnDuration:   cfg.TurnCeiling,
@@ -546,6 +547,9 @@ func (a zulipAgent) AvailableCommands() []client.CommandInfo {
 }
 func (a zulipAgent) SetModel(ctx context.Context, sid acp.SessionId, id string) error {
 	return a.h.cfg.Agent.SetModel(ctx, sid, id)
+}
+func (a zulipAgent) SessionOptions(ctx context.Context, cwd string, sid acp.SessionId) ([]acp.SessionConfigOption, error) {
+	return a.h.cfg.Agent.SessionOptions(ctx, cwd, sid)
 }
 func (a zulipAgent) SessionStats(sid acp.SessionId) (client.SessionStats, bool) {
 	return a.h.cfg.Agent.SessionStats(sid)

@@ -355,18 +355,20 @@ A relay control, like `:wastebasket:` and `:fork_and_knife:`, and handled in
 `internal/handler/quickmodel.go`. The menu emoji (`:gear:`) on a relay message
 posts a menu with every entry's emoji pre-added. An entry emoji switches the
 topic through `SetModelOverride` — the `!model` path. The sweep emoji (`:www:`)
-on the switch confirmation sets the override of every conversation and writes
-`quick_default_model` in the state directory; a conversation with no override
-takes that default at the start of its next turn. Overrides apply lazily, so a
-running turn is never cancelled. Only THIS conversation goes through
-`SetModelOverride`: that path re-posts the options panel, and a sweep must not
-re-post a panel into every topic. The switcher is not gated by `reactions`, so
+on the switch confirmation writes `quick_default_model` in the state directory
+and clears the override of every conversation. A conversation with no override
+follows that default, else the `default_model` config key; the default is read
+at each turn and never copied into the conversation. Models apply lazily, so a
+running turn is never cancelled. Only THIS conversation gets its options panel
+re-posted; a sweep must not re-post a panel into every topic. The switcher is not gated by `reactions`, so
 its own pre-gate admits only its emojis.
 
 A model in the block may be a selector for the newest model of a family
 (`command.LatestModel` in acp-kit). It is resolved at each use, because the
-agent's list is not known when the config loads. Overrides hold the exact id;
-only `quick_default_model` keeps the selector.
+agent's list is not known when the config loads. Overrides and the default keep
+the selector, and `convo.Manager.ApplyModel` resolves it at the start of each
+turn, after it refreshes the list from the session (session/options). Thus a
+topic moves to a newer model by itself. An exact id is a pin.
 
 ### Branching a topic (`!branch`, `:fork_and_knife:`)
 
