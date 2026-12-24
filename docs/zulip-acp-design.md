@@ -363,6 +363,11 @@ running turn is never cancelled. Only THIS conversation goes through
 re-post a panel into every topic. The switcher is not gated by `reactions`, so
 its own pre-gate admits only its emojis.
 
+A model in the block may be a selector for the newest model of a family
+(`command.LatestModel` in acp-kit). It is resolved at each use, because the
+agent's list is not known when the config loads. Overrides hold the exact id;
+only `quick_default_model` keeps the selector.
+
 ### Branching a topic (`!branch`, `:fork_and_knife:`)
 
 `!branch <text>` (optionally `!branch #**channel** <text>`) spins an idea out

@@ -94,7 +94,9 @@ const (
 type QuickModel struct {
 	// Emoji is the bare Zulip emoji name, e.g. "fish".
 	Emoji string `json:"emoji"`
-	// Model is the agent model id, e.g. "sakana/ultra".
+	// Model is the agent model id, e.g. "sakana/ultra", or a selector
+	// for the newest model of a family: "anthropic/claude-opus-*" or
+	// "anthropic/opus/latest".
 	Model string `json:"model"`
 	// Label is the human name shown in the menu. Unset = Model.
 	Label string `json:"label,omitempty"`
@@ -1246,6 +1248,8 @@ func (c *Config) validateQuickModels() error {
 			return fmt.Errorf("quick_models[%d]: emoji %q must be a bare Zulip emoji name, e.g. \"fish\"", i, q.Emoji)
 		case strings.TrimSpace(q.Model) == "":
 			return fmt.Errorf("quick_models[%d] (:%s:): model is empty", i, q.Emoji)
+		case strings.Count(q.Model, "*") > 1:
+			return fmt.Errorf("quick_models[%d] (:%s:): model %q has more than one '*'", i, q.Emoji, q.Model)
 		case reserved[q.Emoji]:
 			return fmt.Errorf("quick_models[%d]: :%s: is reserved for a relay control", i, q.Emoji)
 		case seen[q.Emoji]:

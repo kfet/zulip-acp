@@ -15,6 +15,12 @@ package handler
 //     ones. An idle session takes it on its next turn, a running one
 //     after its current turn ends. Nothing is cancelled.
 //
+// An entry's model may be a selector ("anthropic/claude-opus-*", see
+// command.LatestModel). It is resolved against the agent's live list at
+// each use: the menu, the tap and the sweep. A conversation always gets
+// the exact id, so it does not change model when a new one ships; the
+// swept default keeps the selector, so new topics get the newest.
+//
 // The relay does all of it. None of these reactions reach the agent,
 // and a removal is consumed and does nothing: a bot cannot put a
 // reaction back, so un-tapping is not a request.
@@ -27,6 +33,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kfet/acp-kit/client"
+	"github.com/kfet/acp-kit/command"
 	"github.com/kfet/acp-kit/convo"
 	"github.com/kfet/zulip-acp/internal/journal"
 	"github.com/kfet/zulip-acp/internal/zulipproto"
@@ -35,6 +43,7 @@ import (
 // QuickModel is one shortlist entry.
 type QuickModel struct {
 	Emoji string
+	// Model is an exact id or a selector.
 	Model string
 	Label string
 }
@@ -48,6 +57,25 @@ func (q QuickModel) label() string {
 		return q.Label
 	}
 	return q.Model
+}
+
+// labelFor is the label with the exact id a selector resolved to, so
+// the user sees which model "latest" is. An exact entry shows its label.
+func (q QuickModel) labelFor(id string) string {
+	if id == "" || id == q.Model {
+		return q.label()
+	}
+	return q.label() + " → `" + id + "`"
+}
+
+// resolveModel turns a configured model into the exact id the agent
+// offers. With no list yet, an exact id passes and a selector does not.
+func resolveModel(models []client.ModelInfo, model string) (string, error) {
+	id, err := command.SelectModelID(models, model)
+	if err != nil {
+		return "", err
+	}
+	return id, convo.ValidateModel(models, id)
 }
 
 // quickEntry returns the shortlist entry bound to emoji.
@@ -148,8 +176,8 @@ func (h *Handler) renderQuickMenu(current string) string {
 	var sb strings.Builder
 	now := "`" + current + "`"
 	for _, q := range h.cfg.QuickModels {
-		if q.Model == current {
-			now = ":" + q.Emoji + ": " + q.label()
+		if id, err := resolveModel(models, q.Model); err == nil && id == current {
+			now = ":" + q.Emoji + ": " + q.labelFor(id)
 			break
 		}
 	}
@@ -158,8 +186,12 @@ func (h *Handler) renderQuickMenu(current string) string {
 	}
 	fmt.Fprintf(&sb, "**Switch model** · now: %s", now)
 	for _, q := range h.cfg.QuickModels {
-		fmt.Fprintf(&sb, "\n:%s: %s", q.Emoji, q.label())
-		if convo.ValidateModel(models, q.Model) != nil {
+		id, err := resolveModel(models, q.Model)
+		fmt.Fprintf(&sb, "\n:%s: %s", q.Emoji, q.labelFor(id))
+		switch {
+		case errors.Is(err, command.ErrModelsUnknown):
+			sb.WriteString(" *(the agent has not listed its models yet)*")
+		case err != nil:
 			sb.WriteString(" *(not offered by the agent)*")
 			h.cfg.Logf("handler: WARN quick_models :%s: names %q, which the agent does not offer", q.Emoji, q.Model)
 		}
@@ -179,20 +211,32 @@ func (h *Handler) postQuickMenu(ctx context.Context, conv journal.Conv) {
 // quickSwitch switches one conversation, through the same controller
 // action `!model` uses, and posts the confirmation the sweep hangs off.
 func (h *Handler) quickSwitch(ctx context.Context, conv journal.Conv, q QuickModel) {
-	if err := h.SetModelOverride(conv.Key.Token(), q.Model); err != nil {
+	id, err := h.switchModel(conv, q.Model)
+	if err != nil {
 		h.reply(ctx, conv.Key, fmt.Sprintf(":%s: cannot switch to **%s**: %v", q.Emoji, q.label(), err))
 		return
 	}
-	h.cfg.Logf("handler: :%s: switched %s to %s", q.Emoji, conv.ID, q.Model)
+	h.cfg.Logf("handler: :%s: switched %s to %s", q.Emoji, conv.ID, id)
 	body := fmt.Sprintf(":%s: → **%s** for this topic, from the next turn.\n*Tap :%s: to apply to all sessions.*",
-		q.Emoji, q.label(), h.cfg.QuickSweepEmoji)
-	if id := h.postQuick(ctx, conv, body, h.cfg.QuickSweepEmoji); id != 0 {
-		h.quickConfirms.put(id, q.Model)
+		q.Emoji, q.labelFor(id), h.cfg.QuickSweepEmoji)
+	if msg := h.postQuick(ctx, conv, body, h.cfg.QuickSweepEmoji); msg != 0 {
+		h.quickConfirms.put(msg, q.Model)
 	}
 }
 
-// quickSweep applies model to every live conversation and makes it the
-// default for new ones.
+// switchModel sets the override of one conversation from a configured
+// model and returns the exact id it became.
+func (h *Handler) switchModel(conv journal.Conv, model string) (string, error) {
+	models, _ := h.models()
+	id, err := resolveModel(models, model)
+	if err != nil {
+		return "", err
+	}
+	return id, h.SetModelOverride(conv.Key.Token(), id)
+}
+
+// quickSweep applies model to every live conversation, as the exact id
+// it resolves to now, and makes model itself the default for new ones.
 //
 // The overrides are applied lazily at the start of each conversation's
 // next turn (convo.Manager.ApplyModel), which is exactly the wanted
@@ -202,7 +246,8 @@ func (h *Handler) quickSwitch(ctx context.Context, conv journal.Conv, q QuickMod
 // directly, because that path repaints the options panel and a sweep
 // must not re-post a panel into every topic that has one.
 func (h *Handler) quickSweep(ctx context.Context, conv journal.Conv, model string) {
-	if err := h.SetModelOverride(conv.Key.Token(), model); err != nil {
+	id, err := h.switchModel(conv, model)
+	if err != nil {
 		h.reply(ctx, conv.Key, fmt.Sprintf("Cannot apply to all sessions: %v", err))
 		return
 	}
@@ -213,21 +258,21 @@ func (h *Handler) quickSweep(ctx context.Context, conv journal.Conv, model strin
 		}
 		// Set keeps the choice in memory even when persisting it
 		// fails, and convo already logs that failure.
-		_ = h.convo.Overrides().Set(c.ID, model)
+		_ = h.convo.Overrides().Set(c.ID, id)
 		n++
 	}
 	if err := h.setDefaultModel(model); err != nil {
 		h.cfg.Logf("handler: persisting the default model: %v", err)
 	}
-	label := model
+	label := id
 	emoji := h.cfg.QuickSweepEmoji
 	for _, q := range h.cfg.QuickModels {
 		if q.Model == model {
-			label, emoji = q.label(), q.Emoji
+			label, emoji = q.labelFor(id), q.Emoji
 			break
 		}
 	}
-	h.cfg.Logf("handler: swept %d conversation(s) to %s", n, model)
+	h.cfg.Logf("handler: swept %d conversation(s) to %s", n, id)
 	h.reply(ctx, conv.Key, fmt.Sprintf(":%s: → **%s** for all %d session(s) and new topics; a running turn switches when it ends.", emoji, label, n))
 }
 
@@ -236,7 +281,7 @@ func (h *Handler) defaultModelPath() string {
 	return filepath.Join(h.cfg.Sessions.StateDir(), quickDefaultFile)
 }
 
-// defaultModel returns the swept default, or "" when there is none.
+// defaultModel returns the swept default, an exact id or a selector, or "" when there is none.
 func (h *Handler) defaultModel() string {
 	b, err := os.ReadFile(h.defaultModelPath())
 	if err != nil {
@@ -273,9 +318,10 @@ func (h *Handler) applyDefaultModel(convID string) {
 	// The agent may have stopped offering it since the sweep. A dead
 	// override would fail on every turn of every new topic.
 	models, _ := h.models()
-	if err := convo.ValidateModel(models, def); err != nil {
+	id, err := resolveModel(models, def)
+	if err != nil {
 		h.cfg.Logf("handler: WARN the swept default model is not usable: %v", err)
 		return
 	}
-	_ = h.convo.Overrides().Set(convID, def)
+	_ = h.convo.Overrides().Set(convID, id)
 }

@@ -863,7 +863,7 @@ func TestCatchupMaxAge(t *testing.T) {
 
 func TestQuickModelsValidation(t *testing.T) {
 	q := func(e, m string) QuickModel { return QuickModel{Emoji: e, Model: m} }
-	ok := Config{QuickModels: []QuickModel{q("brain", "a/b"), q("fish", "s/u")}}
+	ok := Config{QuickModels: []QuickModel{q("brain", "a/b-*"), q("fish", "s/u")}}
 	if err := ok.Validate(); err != nil {
 		t.Fatalf("valid shortlist rejected: %v", err)
 	}
@@ -880,6 +880,7 @@ func TestQuickModelsValidation(t *testing.T) {
 	}
 	bad := map[string]Config{
 		"too many":      {QuickModels: six},
+		"two stars":     {QuickModels: []QuickModel{q("brain", "a/*-*")}},
 		"same emojis":   {QuickModelsMenuEmoji: "x", QuickModelsSweepEmoji: "x"},
 		"empty emoji":   {QuickModels: []QuickModel{q("", "m")}},
 		"colons":        {QuickModels: []QuickModel{q(":fish:", "m")}},

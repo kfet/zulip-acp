@@ -370,3 +370,77 @@ func TestQuickDefaultNoLongerOffered(t *testing.T) {
 		t.Fatal("no warning")
 	}
 }
+
+// setModels replaces the agent's model list.
+func (hh *harness) setModels(ids ...string) {
+	hh.a.mu.Lock()
+	defer hh.a.mu.Unlock()
+	hh.a.models = nil
+	for _, id := range ids {
+		hh.a.models = append(hh.a.models, client.ModelInfo{ID: id})
+	}
+}
+
+func TestQuickSelector(t *testing.T) {
+	hh, own := quickHarness(t, false)
+	hh.h.cfg.QuickModels = []QuickModel{{Emoji: "brain", Model: "anthropic/claude-opus-*", Label: "Opus"}}
+	hh.setModels("anthropic/claude-opus-5-5", "anthropic/claude-opus-5-6")
+
+	hh.qtap(own, "gear")
+	if got := hh.z.body(hh.z.lastID()); !strings.Contains(got, "\n:brain: Opus → `anthropic/claude-opus-5-6`\n") {
+		t.Fatalf("menu = %s", got)
+	}
+	hh.qtap(own, "brain")
+	confirm := hh.z.lastID()
+	if got := hh.z.body(confirm); !strings.Contains(got, "→ **Opus → `anthropic/claude-opus-5-6`** for this topic") {
+		t.Fatalf("confirm = %s", got)
+	}
+	if got := hh.override(t, "t"); got != "anthropic/claude-opus-5-6" {
+		t.Fatalf("override = %q, want the exact id", got)
+	}
+	hh.qtap(own, "gear")
+	if got := hh.z.body(hh.z.lastID()); !strings.Contains(got, "now: :brain: Opus → `anthropic/claude-opus-5-6`") {
+		t.Fatalf("menu = %s", got)
+	}
+
+	hh.deliver(t, "u", mention("hi"))
+	hh.qtap(confirm, "www")
+	if got := hh.override(t, "u"); got != "anthropic/claude-opus-5-6" {
+		t.Fatalf("swept override = %q", got)
+	}
+	if got := hh.h.defaultModel(); got != "anthropic/claude-opus-*" {
+		t.Fatalf("default = %q, want the selector", got)
+	}
+
+	// A newer model ships: a new topic gets it, an old one keeps its own.
+	hh.setModels("anthropic/claude-opus-5-6", "anthropic/claude-opus-6")
+	hh.deliver(t, "new", mention("hi"))
+	hh.deliver(t, "u", mention("again"))
+	if n, u := hh.override(t, "new"), hh.override(t, "u"); n != "anthropic/claude-opus-6" || u != "anthropic/claude-opus-5-6" {
+		t.Fatalf("new = %q, old = %q", n, u)
+	}
+}
+
+func TestQuickSelectorUnresolved(t *testing.T) {
+	hh, own := quickHarness(t, false)
+	hh.h.cfg.QuickModels = []QuickModel{{Emoji: "brain", Model: "anthropic/claude-opus-*", Label: "Opus"}}
+
+	hh.setModels()
+	hh.qtap(own, "gear")
+	if got := hh.z.body(hh.z.lastID()); !strings.Contains(got, ":brain: Opus *(the agent has not listed its models yet)*") {
+		t.Fatalf("menu = %s", got)
+	}
+	hh.qtap(own, "brain")
+	if got := hh.z.body(hh.z.lastID()); !strings.Contains(got, "cannot switch to **Opus**") {
+		t.Fatalf("reply = %s", got)
+	}
+
+	hh.setModels("sakana/ultra")
+	hh.qtap(own, "gear")
+	if got := hh.z.body(hh.z.lastID()); !strings.Contains(got, ":brain: Opus *(not offered by the agent)*") {
+		t.Fatalf("menu = %s", got)
+	}
+	if got := hh.override(t, "t"); got != "" {
+		t.Fatalf("override = %q", got)
+	}
+}

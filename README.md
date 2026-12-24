@@ -701,10 +701,26 @@ tokens. The relay handles all of it; the agent never sees these reactions.
 
 ```json
 "quick_models": [
-  {"emoji": "brain", "model": "anthropic-sub/claude-opus-5-5", "label": "Anthropic sub · Opus 5.5"},
-  {"emoji": "fish",  "model": "sakana/ultra",                  "label": "Sakana · Ultra"}
+  {"emoji": "brain", "model": "anthropic-sub/claude-opus-*", "label": "Anthropic sub · Opus"},
+  {"emoji": "fish",  "model": "sakana/ultra",                "label": "Sakana · Ultra"}
 ]
 ```
+
+`model` is an exact id or a **selector** for the newest model of a family. The
+relay resolves it against the agent's live model list, and the menu shows the
+result: `Anthropic sub · Opus → anthropic-sub/claude-opus-5-6`.
+
+| Selector | Gives |
+|---|---|
+| `anthropic/claude-opus-*` | the highest version; `*` matches only a version such as `5`, `5-6` or `5.6` |
+| `anthropic/claude-opus-5-*` | the highest 5.x |
+| `anthropic/opus/latest` | short form: provider (a unique prefix is enough), family, `latest` |
+
+Dated ids and variants (`-fast`, `:batch`) do not match, unless the selector
+names the variant (`claude-opus-*:batch`). `!model` and the agent's `set_model`
+tool accept selectors too. A topic stores the exact id, so it does not change
+model when a new one ships; tap again to move it. After a sweep the default
+keeps the selector, so new topics get the newest model.
 
 1. React `:gear:` on any relay message. The relay posts a menu with the
    current model and one line per entry, and pre-adds every entry's emoji.
