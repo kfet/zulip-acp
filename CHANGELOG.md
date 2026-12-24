@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.98.2] - 2026-12-24
+
 ### Fixed
 - Attached images: the image type comes from the bytes, not from the type declared at upload. Before, a JPEG named `.png` made the provider reject the request, and every later turn in the topic failed. Image types that not every provider accepts (BMP, for example) are not inlined; the agent gets the local path.
 
