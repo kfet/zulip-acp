@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.97.0] - 2026-12-23
+
 ### Added
 - A model value can be a selector for the newest model of a family: `anthropic/claude-opus-*`, or the short form `anthropic/opus/latest`. It works in `quick_models`, `quick_models_catalog`, `!model` and the `set_model` tool. The switcher menu and the confirmation show the exact id. A topic keeps its exact id; after a sweep, new topics get the newest model. (acp-kit v0.61.0)
 
