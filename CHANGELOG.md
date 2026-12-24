@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.98.0] - 2026-12-24
+
+### Added
+- `default_model`: the model of every topic with no choice of its own, an exact id or a selector such as `anthropic/claude-opus-*`. No tap is needed. A model applied to all sessions with `:www:` wins over it.
+
+### Changed
+- Topics follow a selector. The relay keeps the selector and resolves it at the start of each turn, so a topic moves to a newer model by itself. Before, a topic kept the exact id until somebody tapped again. An exact id is still a pin. (acp-kit v0.62.0)
+- `:www:` clears each topic's own choice and sets the default, and does not copy a model into each topic. When the default cannot be saved, the relay says so and changes nothing.
+- A branched topic follows the default when its parent does. Before, it got a copy of the parent's current model.
+
 ## [0.97.0] - 2026-12-23
 
 ### Added
