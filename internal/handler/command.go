@@ -548,9 +548,6 @@ func (a zulipAgent) AvailableCommands() []client.CommandInfo {
 func (a zulipAgent) SetModel(ctx context.Context, sid acp.SessionId, id string) error {
 	return a.h.cfg.Agent.SetModel(ctx, sid, id)
 }
-func (a zulipAgent) SessionOptions(ctx context.Context, cwd string, sid acp.SessionId) ([]acp.SessionConfigOption, error) {
-	return a.h.cfg.Agent.SessionOptions(ctx, cwd, sid)
-}
 func (a zulipAgent) SessionStats(sid acp.SessionId) (client.SessionStats, bool) {
 	return a.h.cfg.Agent.SessionStats(sid)
 }

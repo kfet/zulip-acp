@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.98.1] - 2026-12-24
+
+### Changed
+- A topic that follows a selector sends no request at the start of a turn. The agent pushes a changed model list (fir 1.90.0 and later), and the relay keeps it. (acp-kit v0.63.0)
+
+### Fixed
+- Reload: the binary on disk checks the config, not the running one. Before, the first reload after an update refused a config key that only the new version knows.
+
 ## [0.98.0] - 2026-12-24
 
 ### Added

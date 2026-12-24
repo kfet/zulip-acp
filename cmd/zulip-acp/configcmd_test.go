@@ -106,6 +106,48 @@ func TestGatedReloadRefusesIncidentConfig(t *testing.T) {
 	}
 }
 
+// TestMain keeps the reload gate from running the test binary as the
+// relay binary on disk.
+func TestMain(m *testing.M) {
+	selfPath = func() (string, error) { return "", errors.New("no binary in tests") }
+	os.Exit(m.Run())
+}
+
+// TestCheckForReloadAsksBinaryOnDisk: the binary that the reload execs
+// decides. On 2026-12-24 an updated relay refused its own new key,
+// because the old image checked the file.
+func TestCheckForReloadAsksBinaryOnDisk(t *testing.T) {
+	old := selfPath
+	t.Cleanup(func() { selfPath = old })
+	disk := func(script string) {
+		bin := filepath.Join(t.TempDir(), "zulip-acp")
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		selfPath = func() (string, error) { return bin, nil }
+	}
+	good := cfgFile(t, goodCfgJSON)
+	newKey := cfgFile(t, `{"site":"https://z.example.com","bot_email":"b@example.com","bot_api_key":"k","key_of_next_version":1}`)
+
+	disk(`[ "$1 $2" = "check-config -config" ] && echo "OK $3"`)
+	if err := checkForReload(newKey, noEnv); err != nil {
+		t.Fatalf("a key that the new binary knows: %v", err)
+	}
+	disk(`echo "INVALID $3: unknown field old" >&2; echo "Do not reload: x" >&2; exit 1`)
+	err := checkForReload(good, noEnv)
+	if err == nil || !strings.Contains(err.Error(), "is invalid: unknown field old. The relay") {
+		t.Fatalf("the new binary refuses the file: %v", err)
+	}
+	// No verdict: this image checks the file itself.
+	disk("echo crash >&2; exit 2")
+	if err := checkForReload(good, noEnv); err != nil {
+		t.Fatalf("fallback, good file: %v", err)
+	}
+	if err := checkForReload(newKey, noEnv); err == nil {
+		t.Fatal("fallback, bad file: no error")
+	}
+}
+
 func TestReportFallback(t *testing.T) {
 	notice := fallbackNotice("/c.json", errors.New("bad key"))
 	for _, want := range []string{"/c.json.last-good", "bad key", "check-config -config /c.json"} {

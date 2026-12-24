@@ -82,10 +82,6 @@ type Agent interface {
 	// SetConfigOption sets one ACP session config option. It backs the
 	// session settings such as `!think` (settings.go).
 	SetConfigOption(ctx context.Context, sid acp.SessionId, configID, value string) error
-	// SessionOptions refreshes the model list from one session. A
-	// conversation that follows a selector uses it at each turn, to see
-	// a model that shipped after the session started.
-	SessionOptions(ctx context.Context, cwd string, sid acp.SessionId) ([]acp.SessionConfigOption, error)
 	// CurrentModel is the model one session is running. The footer
 	// names it; Models' current is process-wide and names whichever
 	// session was opened last.

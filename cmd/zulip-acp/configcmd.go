@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/kfet/zulip-acp/internal/config"
+	"github.com/kfet/zulip-acp/internal/reload"
 	"github.com/kfet/zulip-acp/internal/sysprompt"
 )
 
@@ -53,7 +57,7 @@ func runCheckConfig(args []string, getenv func(string) string, stdout, stderr io
 		return 2
 	}
 	if err := checkFile(*path, getenv); err != nil {
-		fmt.Fprintf(stderr, "INVALID %s: %v\nDo not reload: fix the file and check again.\n", *path, err)
+		fmt.Fprintf(stderr, invalidPrefix+"%s: %v\nDo not reload: fix the file and check again.\n", *path, err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "OK %s\n(The server-side checks — login, channel names, the delete bot's login — run at start.)\n", *path)
@@ -95,25 +99,67 @@ func checkFile(path string, getenv func(string) string) error {
 // path and refuses an invalid one, so the relay keeps running on the
 // config it has instead of re-execing into a crash. With no config
 // file there is nothing to check.
-func gatedReload(path string, getenv func(string) string, reload func() error) func() error {
+func gatedReload(path string, getenv func(string) string, recycle func() error) func() error {
 	return func() error {
 		if err := checkForReload(path, getenv); err != nil {
 			return err
 		}
-		return reload()
+		return recycle()
 	}
 }
 
+// invalidPrefix starts the check-config report of an invalid file.
+// checkOnDisk recognises that report by it.
+const invalidPrefix = "INVALID "
+
+// diskCheckTimeout bounds the check-config run of the reload gate.
+const diskCheckTimeout = 10 * time.Second
+
+// selfPath is a seam: in a test, reload.SelfPath is the test binary.
+var selfPath = reload.SelfPath
+
 // checkForReload is the reload gate. Its error is the text the caller
 // shows the user.
+//
+// The binary on disk makes the decision, because the reload execs that
+// one. After an update it can know keys that this image does not know,
+// and the reverse after a downgrade.
 func checkForReload(path string, getenv func(string) string) error {
 	if path == "" {
 		return nil
 	}
-	if err := checkFile(path, getenv); err != nil {
+	ran, err := checkOnDisk(path)
+	if !ran {
+		err = checkFile(path, getenv)
+	}
+	if err != nil {
 		return fmt.Errorf("reload refused: config %s is invalid: %v. The relay keeps running on its current config. Fix the file, run `zulip-acp check-config -config %s`, then reload again", path, err, path)
 	}
 	return nil
+}
+
+// checkOnDisk runs `check-config` of the binary on disk. ran is false
+// when that gave no verdict: no binary, a timeout, or another failure.
+func checkOnDisk(path string) (ran bool, invalid error) {
+	bin, err := selfPath()
+	if err != nil {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), diskCheckTimeout)
+	defer cancel()
+	var stderr strings.Builder
+	cmd := exec.CommandContext(ctx, bin, checkConfigCmd, "-config", path)
+	cmd.Stderr = &stderr
+	if cmd.Run() == nil {
+		return true, nil
+	}
+	// "INVALID <path>: <reason>\nDo not reload: ..."
+	report, ok := strings.CutPrefix(stderr.String(), invalidPrefix+path+": ")
+	if !ok {
+		return false, nil
+	}
+	report, _, _ = strings.Cut(report, "\nDo not reload")
+	return true, errors.New(report)
 }
 
 // fallbackNotice is the text of a start on the last good config.

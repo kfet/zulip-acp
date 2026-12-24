@@ -67,26 +67,24 @@ prints every key with its doc. Read it before you change one; see the
 An archived, deleted, or moved-away topic leaves the board and loses its
 notice.
 
-## 3. Gotcha: a new key needs a restart, not a reload
+## 3. Gotcha: update the binary before you add a new key
 
-`systemctl --user reload zulip-acp` (SIGHUP) re-reads the config with the
-RUNNING binary. If the config has a key that binary does not know (you added
-`lifecycle` or `collapse` before the update landed), the reload is refused:
-
-```
-SIGHUP reload refused: config … is invalid: parse config: json: unknown field "…"
-```
-
-The relay keeps its old config. `check-config` run with the OLD binary fails
-the same way. Fix: first update the binary (see the
-`update` skill), then do a HARD restart so the new binary reads the file:
+A reload checks the config with the binary ON DISK, because the reload execs
+that one. So a key that came with an update works with a reload: update the
+binary first (see the `update` skill), then add the key and reload.
 
 ```bash
-zulip-acp check-config -config "$F"   # with the NEW binary: must print OK
-systemctl --user restart zulip-acp    # the unit name may differ; launchd: see the update skill
+zulip-acp check-config -config "$F"   # must print OK
+systemctl --user reload zulip-acp     # the unit name may differ
 ```
 
-A restart can cut a running turn short; tell the user first. Then verify in the log:
+`unknown field "..."` means that the binary on disk is too old for the key.
+
+A relay image of 0.98.0 or older checks the file with the RUNNING binary. It
+refuses a new key once, also after the update. Reload without the key first
+(this starts the new binary), then add the key and reload again.
+
+Then verify in the log:
 
 ```bash
 journalctl --user -u zulip-acp -n 40 --no-pager | grep -E 'view:|notify:|lifecycle|route|refused|ERROR'
