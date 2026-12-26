@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- `fetch_attachment` works with an agent that has no MCP files support: the relay saves the file into `inbox/` and reports the path. It gives a signed URL only when it cannot save the file for the agent (`cwd_mode` `agent`, or a file over `max_attachment_bytes`).
+- `fetch_attachment` works with an agent that has no MCP files support: the relay saves the file into `inbox/` and reports the path. An agent that supports MCP file downloads still gets a signed URL; the relay saves the file for it only when no URL can be made.
 
 ## [0.98.2] - 2026-12-24
 

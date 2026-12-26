@@ -1206,12 +1206,12 @@ With `relay_mcp` on and fir 1.52.0 or later, the agent gets three file tools
   inline; the relay uploads it with the bot's credentials and posts a link.
 - `list_attachments` lists the `/user_uploads/…` links that humans posted in
   the last 100 messages of the topic (never a bot's, so the agent cannot
-  `post` a link to another file and then fetch it). `fetch_attachment` saves one of
-  them into the conversation's `inbox/` and reports the path. This needs no MCP
-  files support in the agent. When the relay cannot save it for the agent
-  (`cwd_mode` `agent`, or a file over `max_attachment_bytes`), the agent's client
-  gets a Zulip **temporary signed URL** (valid for about 60 s) and downloads the
-  file itself. That path needs MCP files support and a Zulip server on https.
+  `post` a link to another file and then fetch it). `fetch_attachment` gives an
+  agent that supports MCP file downloads a Zulip **temporary signed URL** (valid
+  for about 60 s), and its client downloads the file. This needs a Zulip server on
+  https. For any other agent, or when no URL can be made, the relay saves the file
+  into the conversation's `inbox/` and reports the path. The relay cannot do that
+  with `cwd_mode` `agent`, or for a file over `max_attachment_bytes`.
 
 This works with no extra config. A file over the inline limit needs an
 https URL the agent's client can upload to without credentials. The relay

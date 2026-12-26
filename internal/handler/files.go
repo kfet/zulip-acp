@@ -10,8 +10,8 @@
 //   - DownloadLinker: the attachments linked in the conversation's
 //     recent messages, handed out as Zulip's temporary signed URLs. The
 //     bot's credentials never leave the relay.
-//   - AttachmentSaver: `fetch_attachment` saves the file into inbox/ when
-//     the agent shares this filesystem. The signed URL is the fallback.
+//   - AttachmentSaver: saves the file into inbox/ for an agent that has
+//     no MCP downloads and shares this filesystem.
 //
 // Every method takes the broker's conversation token, which relaytool
 // resolves from the MCP connection. There is no way to name another
@@ -150,9 +150,8 @@ func (h *Handler) attachment(token, id string) (command.InboundAttachment, error
 // so `fetch_attachment` works with an agent that has no MCP files
 // support. The id check is the one DownloadLinkFor makes.
 //
-// It reports ok=false, and the tool hands out a link instead, when the
-// agent does not share this filesystem (cwd_mode "agent") or the file is
-// over MaxAttachmentBytes.
+// It reports ok=false when the agent does not share this filesystem
+// (cwd_mode "agent") or the file is over MaxAttachmentBytes.
 func (h *Handler) SaveAttachment(token, id string) (string, bool, error) {
 	if h.cfg.AgentCwd {
 		return "", false, nil
