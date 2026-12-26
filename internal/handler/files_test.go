@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kfet/acp-kit/command"
 	"github.com/kfet/acp-kit/mcphost"
+	"github.com/kfet/acp-kit/relaytool"
 	"github.com/kfet/zulip-acp/internal/fileshare"
 	"github.com/kfet/zulip-acp/internal/journal"
 	"github.com/kfet/zulip-acp/internal/zulipproto"
@@ -253,5 +256,77 @@ func TestZliteUploads(t *testing.T) {
 	}
 	if b := lh.z.stored()[0]; b != "[big.bin](/user_uploads/2/ab/big.bin)" {
 		t.Fatalf("%q", b)
+	}
+}
+
+func TestSaveAttachment(t *testing.T) {
+	lh := newLoopHarness(t, newAgent("ok"), nil)
+	const id = "2/ab/r.pdf"
+	lh.z.history = []zulipproto.Message{{ID: 1, Content: "[r](/user_uploads/2/ab/r.pdf)"}}
+	lh.z.addUpload("/user_uploads/2/ab/r.pdf", "application/pdf", []byte("12345"))
+	if _, _, err := lh.h.SaveAttachment(chanToken("t"), id); err == nil {
+		t.Fatal("unknown conversation")
+	}
+	conv, err := lh.h.cfg.Journal.Ensure(journal.Channel(4, "t"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inbox := filepath.Join(lh.h.convDir(conv.ID), InboxDir)
+	p, ok, err := lh.h.SaveAttachment(chanToken("t"), id)
+	if err != nil || !ok || p != filepath.Join(inbox, "r.pdf") {
+		t.Fatalf("%q %v %v", p, ok, err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "12345" {
+		t.Fatalf("saved %q", b)
+	}
+	if _, _, err := lh.h.SaveAttachment(chanToken("t"), "2/zz/other"); err == nil {
+		t.Fatal("foreign id")
+	}
+	if _, _, err := lh.h.SaveAttachment("bad", id); err == nil {
+		t.Fatal("bad token")
+	}
+	// Over the cap: no error, so the tool falls back to a link.
+	lh.h.cfg.MaxAttachmentBytes = 2
+	if _, ok, err := lh.h.SaveAttachment(chanToken("t"), id); ok || err != nil {
+		t.Fatalf("over cap: %v %v", ok, err)
+	}
+	lh.h.cfg.MaxAttachmentBytes = 100
+	lh.z.downloadErr = errors.New("gone")
+	if _, _, err := lh.h.SaveAttachment(chanToken("t"), id); err == nil {
+		t.Fatal("download error")
+	}
+	lh.z.downloadErr = nil
+	if err := os.RemoveAll(inbox); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inbox, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := lh.h.SaveAttachment(chanToken("t"), id); err == nil {
+		t.Fatal("store error")
+	}
+	lh.h.cfg.AgentCwd = true
+	if _, ok, err := lh.h.SaveAttachment(chanToken("t"), id); ok || err != nil {
+		t.Fatalf("remote agent: %v %v", ok, err)
+	}
+}
+
+// TestFetchAttachmentToolSaves drives the real tool: the handler is
+// found as the AttachmentSaver, and the result is a local path.
+func TestFetchAttachmentToolSaves(t *testing.T) {
+	lh := newLoopHarness(t, newAgent("ok"), nil)
+	lh.z.history = []zulipproto.Message{{ID: 1, Content: "[b](/user_uploads/2/ab/book.acsm)"}}
+	lh.z.addUpload("/user_uploads/2/ab/book.acsm", "", []byte("ticket"))
+	conv, err := lh.h.cfg.Journal.Ensure(journal.Channel(4, "t"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := callTool(t, lh.tools, relaytool.ToolFetchAttachment, conv.ID, `{"id":"2/ab/book.acsm"}`)
+	p := filepath.Join(lh.h.convDir(conv.ID), InboxDir, "book.acsm")
+	if err != nil || !strings.Contains(got, p) {
+		t.Fatalf("%q %v", got, err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "ticket" {
+		t.Fatalf("saved %q", b)
 	}
 }

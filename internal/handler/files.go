@@ -10,6 +10,8 @@
 //   - DownloadLinker: the attachments linked in the conversation's
 //     recent messages, handed out as Zulip's temporary signed URLs. The
 //     bot's credentials never leave the relay.
+//   - AttachmentSaver: `fetch_attachment` saves the file into inbox/ when
+//     the agent shares this filesystem. The signed URL is the fallback.
 //
 // Every method takes the broker's conversation token, which relaytool
 // resolves from the MCP connection. There is no way to name another
@@ -23,6 +25,7 @@ import (
 	"fmt"
 	"mime"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -128,24 +131,65 @@ func typeByName(name string) string {
 	return zulipproto.DefaultContentType
 }
 
+// attachment finds id in the AttachmentsIn list of the conversation.
+func (h *Handler) attachment(token, id string) (command.InboundAttachment, error) {
+	as, err := h.AttachmentsIn(token)
+	if err != nil {
+		return command.InboundAttachment{}, err
+	}
+	for _, a := range as {
+		if a.ID == id {
+			return a, nil
+		}
+	}
+	return command.InboundAttachment{}, fmt.Errorf("no attachment %q in this conversation's recent messages", id)
+}
+
+// SaveAttachment satisfies command.AttachmentSaver: it downloads one
+// attachment with the bot's credentials into the conversation's inbox/,
+// so `fetch_attachment` works with an agent that has no MCP files
+// support. The id check is the one DownloadLinkFor makes.
+//
+// It reports ok=false, and the tool hands out a link instead, when the
+// agent does not share this filesystem (cwd_mode "agent") or the file is
+// over MaxAttachmentBytes.
+func (h *Handler) SaveAttachment(token, id string) (string, bool, error) {
+	if h.cfg.AgentCwd {
+		return "", false, nil
+	}
+	a, err := h.attachment(token, id)
+	if err != nil {
+		return "", false, err
+	}
+	key, _ := journal.ParseToken(token) // attachment has parsed it
+	conv, ok := h.cfg.Journal.Lookup(key)
+	if !ok {
+		return "", false, errors.New("this conversation is no longer active")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), attachTimeout)
+	defer cancel()
+	data, _, err := h.cfg.Client.DownloadUpload(ctx, zulipproto.UploadPrefix+id, h.cfg.MaxAttachmentBytes)
+	if errors.Is(err, zulipproto.ErrUploadTooLarge) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("download %s: %w", safeName(a.Name), err)
+	}
+	p, err := storeAttachment(filepath.Join(h.convDir(conv.SessionKey()), InboxDir), a.Name, data)
+	if err != nil {
+		return "", false, fmt.Errorf("save %s: %w", safeName(a.Name), err)
+	}
+	return p, true, nil
+}
+
 // DownloadLinkFor satisfies command.DownloadLinker. The id must be one
 // AttachmentsIn lists for THIS conversation, so a tool call cannot read
 // an upload from elsewhere in the realm. The link is a fresh temporary
 // signed URL, minted now because it expires in about a minute.
 func (h *Handler) DownloadLinkFor(token, id string) (mcphost.DownloadTarget, error) {
-	as, err := h.AttachmentsIn(token)
+	found, err := h.attachment(token, id)
 	if err != nil {
 		return mcphost.DownloadTarget{}, err
-	}
-	var found *command.InboundAttachment
-	for i := range as {
-		if as[i].ID == id {
-			found = &as[i]
-			break
-		}
-	}
-	if found == nil {
-		return mcphost.DownloadTarget{}, fmt.Errorf("no attachment %q in this conversation's recent messages", id)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), h.cfg.ZulipCallTimeout)
 	defer cancel()

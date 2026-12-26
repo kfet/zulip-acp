@@ -2057,6 +2057,11 @@ These tools are relay-generic (acp-kit `relaytool`, see acp-kit
   id from that list, then mints a temporary signed URL
   (`GET /api/v1/user_uploads/…`) and measures it with a HEAD sent without
   credentials. It refuses a non-https realm.
+- `command.AttachmentSaver` (Handler): `SaveAttachment` takes an id from the
+  same list, downloads it with the bot's credentials and stores it in `inbox/`.
+  `fetch_attachment` tries this first, so it does not depend on MCP files. In
+  `cwd_mode` `agent`, or over `max_attachment_bytes`, the tool uses
+  `DownloadLinkFor`.
 - `command.UploadTargeter`, chosen once at startup:
   1. `handler.ZliteUploads` when `zulipproto.HasUploadTargets` finds zlite's
      `POST /api/v1/zlite/upload_targets` (an empty POST; 404 or 405 means
