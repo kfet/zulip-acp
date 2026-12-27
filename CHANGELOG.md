@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.98.4] - 2026-12-26
+
 ### Added
 - `make all` runs the end-to-end tests against a real fir, in CI and before each release. They cover each way a file reaches the agent: posted while idle, posted during a turn, and `fetch_attachment`, all with a fir that has no MCP files support.
 
