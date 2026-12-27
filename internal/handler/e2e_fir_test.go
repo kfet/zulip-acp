@@ -40,19 +40,6 @@ import (
 	"github.com/kfet/zulip-acp/internal/zulipproto"
 )
 
-// TestMain serves the MCP redirector role: fir starts this binary as the
-// loopback MCP server, as it starts zulip-acp in production.
-func TestMain(m *testing.M) {
-	if handled, err := mcphost.MaybeRunRedir(zulipmcp.RedirConfig()); handled {
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "redir:", err)
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
-
 // The attachment the file tests post, and its bytes.
 const (
 	e2eUploadID   = "2/ab/book.acsm"
