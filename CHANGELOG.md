@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `make all` runs the end-to-end tests against a real fir, in CI and before each release. They cover each way a file reaches the agent: posted while idle, posted during a turn, and `fetch_attachment`, all with a fir that has no MCP files support.
+
+### Fixed
+- A file posted while a turn runs is saved to `inbox/`, and the running turn gets its local path. Before, with `interject` on, the file was not downloaded.
+
 ## [0.98.3] - 2026-12-26
 
 ### Fixed

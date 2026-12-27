@@ -58,7 +58,7 @@ FORCE:
 all: fmt tidy
 	@$(MAKE) -j --no-print-directory _parallel
 
-_parallel: check-no-leak vet test-race-cover test-scripts build build-all notices check-licenses check-installsh
+_parallel: check-no-leak vet test-race-cover e2e test-scripts build build-all notices check-licenses check-installsh
 
 fmt:
 	@gofmt -s -w .
@@ -110,6 +110,20 @@ test-race-cover: | $(BINDIR)
 	$(call RUN,test (race+cover),\
 		go test -race -shuffle=on -cover ./... -coverprofile=$(BINDIR)/coverage.tmp.out \
 		&& $(COVGATE) -profile=$(BINDIR)/coverage.tmp.out -out=$(BINDIR)/coverage.out -ignore=.covignore -min=100)
+
+# The relay against a REAL fir (mock model, no network): file delivery and
+# interject. Part of `make all`. Without a fir it is skipped on a dev
+# machine and FAILS in CI, so a release never ships untested.
+FIR_BIN ?= $(shell command -v fir 2>/dev/null)
+.PHONY: e2e
+e2e:
+ifneq ($(FIR_BIN),)
+	$(call RUN,e2e (real fir),FIR_BIN=$(FIR_BIN) go test -tags e2e -race -count=1 -run E2E ./internal/handler/)
+else ifneq ($(CI),)
+	@echo "e2e: no fir binary; set FIR_BIN (scripts/ci-fir.sh)" >&2; exit 1
+else
+	@echo "  e2e (real fir)               SKIPPED: no fir on PATH"
+endif
 
 # Shell tooling under scripts/ (converge.sh) — offline black-box assertions:
 # golden renders and spec gates (converge_render.sh), and end-to-end call

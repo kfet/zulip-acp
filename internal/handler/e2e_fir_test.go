@@ -5,7 +5,7 @@ package handler
 // End-to-end test of interject against a REAL fir binary ($FIR_BIN) in
 // ACP mode, with a mock OpenAI-compatible LLM. Run with:
 //
-//	FIR_BIN=$(which fir) go test -tags e2e -run E2E ./internal/handler/
+//	make e2e
 //
 // The main turn runs a bash tool that blocks until the test releases
 // it; a second message arrives meanwhile and goes to a fork. fir runs
@@ -27,11 +27,37 @@ import (
 	"testing"
 	"time"
 
+	acp "github.com/coder/acp-go-sdk"
 	"github.com/kfet/acp-kit/client"
+	"github.com/kfet/acp-kit/command"
 	"github.com/kfet/acp-kit/interject"
+	"github.com/kfet/acp-kit/mcphost"
+	"github.com/kfet/acp-kit/relaytool"
 	"github.com/kfet/acp-kit/state"
 	"github.com/kfet/zulip-acp/internal/channels"
 	"github.com/kfet/zulip-acp/internal/journal"
+	"github.com/kfet/zulip-acp/internal/zulipmcp"
+	"github.com/kfet/zulip-acp/internal/zulipproto"
+)
+
+// TestMain serves the MCP redirector role: fir starts this binary as the
+// loopback MCP server, as it starts zulip-acp in production.
+func TestMain(m *testing.M) {
+	if handled, err := mcphost.MaybeRunRedir(zulipmcp.RedirConfig()); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "redir:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// The attachment the file tests post, and its bytes.
+const (
+	e2eUploadID   = "2/ab/book.acsm"
+	e2eUploadLink = "[book.acsm](/user_uploads/" + e2eUploadID + ")"
+	e2eUploadData = "ticket"
 )
 
 // e2eLLM answers the main turn with one blocking bash call, then text.
@@ -70,7 +96,11 @@ func (m *e2eLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.mu.Unlock()
 	if last.Role == "user" && strings.Contains(string(last.Content), "do the long thing") {
 		m.once.Do(func() { close(m.toolRun) })
-		sseBash(w, "while [ ! -e "+m.release+" ]; do sleep 0.05; done; echo TOOL_OK")
+		sseTool(w, "bash", map[string]any{"command": "while [ ! -e " + m.release + " ]; do sleep 0.05; done; echo TOOL_OK"})
+		return
+	}
+	if last.Role == "user" && strings.Contains(string(last.Content), "fetch the file") {
+		sseTool(w, "mcp__"+zulipmcp.ServerName+"__"+relaytool.ToolFetchAttachment, map[string]any{"id": e2eUploadID})
 		return
 	}
 	sseText(w, "MAIN_DONE")
@@ -96,11 +126,11 @@ func sseText(w http.ResponseWriter, s string) {
 	fmt.Fprint(w, "data: [DONE]\n\n")
 }
 
-func sseBash(w http.ResponseWriter, cmd string) {
+func sseTool(w http.ResponseWriter, name string, args map[string]any) {
 	w.Header().Set("Content-Type", "text/event-stream")
-	a, _ := json.Marshal(map[string]any{"command": cmd})
+	a, _ := json.Marshal(args)
 	sseChunk(w, map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "call_1", "type": "function",
-		"function": map[string]any{"name": "bash", "arguments": string(a)}}}}, nil)
+		"function": map[string]any{"name": name, "arguments": string(a)}}}}, nil)
 	sseChunk(w, map[string]any{}, "tool_calls")
 	fmt.Fprint(w, "data: [DONE]\n\n")
 }
@@ -141,7 +171,22 @@ func newE2ERig(t *testing.T, side string) *e2eRig {
 	if m := os.Getenv("E2E_REAL_MODEL"); m != "" {
 		cmd, env = []string{bin, "--mode", "acp", "--model", m, "--acp-session-idle-ttl", "1s"}, nil
 	}
-	ap, err := client.Start(ctx, client.Config{Command: cmd, Cwd: dir, Env: env})
+	// The loopback MCP server, wired as in main.go. Its unix socket path
+	// has a short limit, so it does not live under t.TempDir.
+	sockDir, err := os.MkdirTemp("", "za")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(sockDir) })
+	host, err := mcphost.New(zulipmcp.HostConfig(sockDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = host.Close() })
+	ap, err := client.Start(ctx, client.Config{Command: cmd, Cwd: dir, Env: env,
+		MCPServersForSession: func(cwd string) []acp.McpServer {
+			return host.ServerConfigForSession(filepath.Base(cwd))
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,28 +208,49 @@ func newE2ERig(t *testing.T, side string) *e2eRig {
 		hh.logMu.Unlock()
 		t.Logf(format, args...)
 	}
-	h, err := New(Config{
-		Client:       hh.z,
-		Agent:        ap,
-		Sessions:     sess,
-		Journal:      j,
-		BotUserID:    botID,
-		BotFullName:  botName,
-		Channels:     channels.New(channels.Config{Explicit: map[int64]string{4: "fleet"}}),
-		EditInterval: time.Millisecond,
-		Interject:    interject.New(ap, interject.Config{Enabled: true, Logf: logf}),
-		Logf:         logf,
+	// An http realm: DownloadLinkFor refuses it, so a fir with MCP
+	// downloads also gets the saved file. acp-kit tests the download path.
+	hh.z.tempBase = "http://zulip.example"
+	broker := command.New(ap)
+	var h *Handler
+	tools, err := relaytool.New(relaytool.Config{
+		Broker:    broker,
+		ConvToken: func(k string) (string, bool) { return h.ConvToken(k) },
+		Logf:      logf,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err = New(Config{
+		Commands:           broker,
+		Loopback:           tools,
+		Site:               testSite,
+		InboundAttachments: true,
+		Client:             hh.z,
+		Agent:              ap,
+		Sessions:           sess,
+		Journal:            j,
+		BotUserID:          botID,
+		BotFullName:        botName,
+		Channels:           channels.New(channels.Config{Explicit: map[int64]string{4: "fleet"}}),
+		EditInterval:       time.Millisecond,
+		Interject:          interject.New(ap, interject.Config{Enabled: true, Logf: logf}),
+		Logf:               logf,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	hh.h = h
+	tools.Register(host)
+	if err := host.Listen(); err != nil {
+		t.Fatal(err)
+	}
 	return &e2eRig{hh: hh, llm: llm, agentDir: agentDir}
 }
 
 // run starts the long main turn, asks the side question while its
 // tool runs, then lets the tool finish and waits for the relay to idle.
-func (r *e2eRig) run(t *testing.T) {
+func (r *e2eRig) run(t *testing.T, side string) {
 	t.Helper()
 	ctx := context.Background()
 	r.hh.h.Handle(ctx, busyMsg(mention("do the long thing")))
@@ -193,7 +259,7 @@ func (r *e2eRig) run(t *testing.T) {
 	// session. This is a wall-clock wait on purpose: the reaper is a
 	// real timer inside the fir process, out of the test's reach.
 	time.Sleep(3 * time.Second)
-	r.hh.h.Handle(ctx, busyMsg("what are you doing?"))
+	r.hh.h.Handle(ctx, busyMsg(side))
 	r.hh.h.ops.Wait() // the side question is done; main still runs
 	if err := os.WriteFile(r.llm.release, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -245,7 +311,7 @@ func (r *e2eRig) assertNoSupersede(t *testing.T, headers int) {
 
 func TestE2EInterjectInformSteers(t *testing.T) {
 	r := newE2ERig(t, "Busy with the long thing.\nNOTE: user checked in\n2 9")
-	r.run(t)
+	r.run(t, "what are you doing?")
 	bodies := r.llm.mainBodies()
 	// Requests: the first (tool call), then the one after the tool,
 	// which must carry the steer.
@@ -257,7 +323,7 @@ func TestE2EInterjectInformSteers(t *testing.T) {
 
 func TestE2EInterjectNoneRecords(t *testing.T) {
 	r := newE2ERig(t, "Busy with the long thing.\n1 9")
-	r.run(t)
+	r.run(t, "what are you doing?")
 	bodies := r.llm.mainBodies()
 	if len(bodies) != 2 || strings.Contains(bodies[1], "Busy with the long thing") {
 		t.Fatalf("main requests = %d, side Q&A leaked into main", len(bodies))
@@ -283,6 +349,51 @@ func TestE2EInterjectAbortCancels(t *testing.T) {
 	if len(r.llm.mainBodies()) != 1 {
 		t.Errorf("main went on after abort: %d requests", len(r.llm.mainBodies()))
 	}
+}
+
+// The three ways a file reaches a real fir. None may need MCP files
+// support in fir.
+
+// wantFile checks that the file is in the inbox with the right bytes, and
+// that the last main request tells the model its path.
+func (r *e2eRig) wantFile(t *testing.T) {
+	t.Helper()
+	c, ok := r.hh.j.Lookup(journal.Channel(4, "busy"))
+	if !ok {
+		t.Fatal("no conversation")
+	}
+	p := filepath.Join(r.hh.h.convDir(c.ID), InboxDir, "book.acsm")
+	if b, err := os.ReadFile(p); err != nil || string(b) != e2eUploadData {
+		t.Errorf("file on disk = %q, %v", b, err)
+	}
+	bodies := r.llm.mainBodies()
+	if !strings.Contains(bodies[len(bodies)-1], p) {
+		t.Errorf("the model never learned the path %s:\n%s", p, bodies[len(bodies)-1])
+	}
+}
+
+func TestE2EFilePostedWhileIdle(t *testing.T) {
+	r := newE2ERig(t, "")
+	r.hh.z.addUpload("/user_uploads/"+e2eUploadID, "", []byte(e2eUploadData))
+	r.hh.deliver(t, "busy", mention("read "+e2eUploadLink))
+	r.wantFile(t)
+}
+
+// The fork says "just answer" (1): the main turn must get the file anyway.
+func TestE2EFilePostedDuringTurn(t *testing.T) {
+	r := newE2ERig(t, "Got it.\n1 9")
+	r.hh.z.addUpload("/user_uploads/"+e2eUploadID, "", []byte(e2eUploadData))
+	r.run(t, "use this: "+e2eUploadLink)
+	r.wantFile(t)
+	r.assertNoSupersede(t, 1)
+}
+
+func TestE2EFetchAttachment(t *testing.T) {
+	r := newE2ERig(t, "")
+	r.hh.z.addUpload("/user_uploads/"+e2eUploadID, "", []byte(e2eUploadData))
+	r.hh.z.setHistory(zulipproto.Message{ID: 1, SenderID: humanID, Content: e2eUploadLink})
+	r.hh.deliver(t, "busy", mention("fetch the file"))
+	r.wantFile(t)
 }
 
 // TestE2EInterjectRealModel runs inform against a real model

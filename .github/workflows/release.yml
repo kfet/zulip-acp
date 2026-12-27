@@ -25,8 +25,13 @@ jobs:
       - name: Guard release version
         uses: kfet/gha/release-guard@4c729c719a3c76fbfa85c26722f0bd1ab63216ba
 
+      - name: Get fir for the e2e tests
+        run: scripts/ci-fir.sh "$RUNNER_TEMP/fir"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
       - name: Build and test
-        run: make all
+        run: make all FIR_BIN="$RUNNER_TEMP/fir/fir"
 
       # make all regenerates THIRD_PARTY_NOTICES.md (and install.sh). A dirty
       # tree here means the tagged tree carries generated files for a different

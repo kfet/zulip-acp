@@ -219,6 +219,10 @@ every steer to it fail. When the fork fails, the
 relay supersedes as before. The fork runs off the event loop, bounded to
 60 s.
 
+Files in such a message go into `inbox/` before the fork is asked. The
+main session always learns their local paths: a verdict of answer-only
+becomes inform.
+
 ### Reactions as a third turn source (`reactions`)
 
 An emoji reaction is a real conversational signal — often the only response a

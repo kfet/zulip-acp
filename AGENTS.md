@@ -281,6 +281,12 @@ check-licenses).
 When fixing a regression, **write the test first** so it fails before your
 fix, then make it pass.
 
+`make all` also runs `make e2e`: the relay against a real fir (`FIR_BIN`,
+default the one on PATH) with a mock model. In CI a missing fir is a failure.
+**Every way a file reaches the agent has an e2e test there** (idle, during a
+turn, `fetch_attachment`). Add one with each new way; none may need MCP files
+support in the agent.
+
 Live-server tests live in `test/` and only run with `ZULIP_LIVE=1` plus
 `ZULIP_SITE` / `ZULIP_EMAIL` / `ZULIP_API_KEY` set. They are excluded from
 the coverage gate: they are evidence about the *server*, not about our code.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -346,4 +348,37 @@ func TestSideReplyNestsFence(t *testing.T) {
 	if got != want {
 		t.Fatalf("%q", got)
 	}
+}
+
+// A file posted during a running turn is saved at once, and the running
+// turn learns the path even when the fork says "just answer".
+func TestInterjectSavesFilesAndInformsMain(t *testing.T) {
+	ij := &ijAgent{steer: true, out: "Got it.\n1 9"}
+	hh, agent := interjectHarness(t, ij)
+	hh.h.cfg.Site = testSite
+	hh.h.cfg.InboundAttachments = true
+	hh.z.addUpload("/user_uploads/2/ab/book.epub", "application/epub+zip", []byte("epub"))
+
+	hh.h.Handle(context.Background(), busyMsg("[book.epub](/user_uploads/2/ab/book.epub)"))
+	hh.h.ops.Wait()
+
+	c, _ := hh.j.Lookup(journal.Channel(4, "busy"))
+	local := filepath.Join(hh.h.convDir(c.ID), InboxDir, "book.epub")
+	if b, err := os.ReadFile(local); err != nil || string(b) != "epub" {
+		t.Fatalf("file on disk = %q, %v", b, err)
+	}
+	if len(ij.asked) != 1 || !strings.Contains(ij.asked[0], local) {
+		t.Fatalf("asked = %q, want the local path", ij.asked)
+	}
+	if len(ij.ext) != 1 || ij.ext[0]["mode"] != "steer" {
+		t.Fatalf("ext = %v, want one steer", ij.ext)
+	}
+	if p := ij.ext[0]["prompt"].([]acp.ContentBlock)[0].Text.Text; !strings.Contains(p, local) {
+		t.Fatalf("steer = %q, want the local path", p)
+	}
+	if n := hh.cancelCount(); n != 0 {
+		t.Fatalf("cancels = %d, want 0", n)
+	}
+	close(agent.block)
+	hh.idle(t)
 }

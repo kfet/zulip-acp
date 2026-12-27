@@ -35,8 +35,17 @@ func (h *Handler) interject(ctx context.Context, r routed, msgID int64) bool {
 	go func() {
 		defer h.ops.Done()
 		release := h.ack(ctx, msgID)
-		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), interjectTimeout)
-		rep, err := ij.Ask(actx, key, h.sessionCwd(key), sid, r.prompt)
+		dctx := context.WithoutCancel(ctx)
+		cwd := h.sessionCwd(key)
+		// Files go into the inbox at once, as for a normal turn, and the
+		// main session must learn where they are. The paths go as text:
+		// a side question carries no image blocks.
+		ask, q := ij.Ask, r.prompt
+		if note, _ := h.ingestAttachments(dctx, h.localDir(r.conv, cwd), q); note != "" {
+			ask, q = ij.AskInform, q+note
+		}
+		actx, cancel := context.WithTimeout(dctx, interjectTimeout)
+		rep, err := ask(actx, key, cwd, sid, q)
 		cancel()
 		release()
 		// Re-read the conversation by id: the topic can be renamed while

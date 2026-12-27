@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -328,5 +329,42 @@ func TestFetchAttachmentToolSaves(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(p); string(b) != "ticket" {
 		t.Fatalf("saved %q", b)
+	}
+}
+
+// TestFetchAttachmentFollowsTheClient: MCP downloads when the client
+// supports them, a saved file when it does not or no link can be made.
+func TestFetchAttachmentFollowsTheClient(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		downloads, http bool
+		wantLink        bool
+	}{
+		{"client with MCP downloads", true, false, true},
+		{"client without", false, false, false},
+		{"client with, realm not https", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lh := newLoopHarness(t, newAgent("ok"), nil)
+			if tc.http {
+				lh.z.tempBase = "http://zulip.example"
+			}
+			lh.z.history = []zulipproto.Message{{ID: 1, Content: "[b](/user_uploads/2/ab/book.acsm)"}}
+			lh.z.addUpload("/user_uploads/2/ab/book.acsm", "", []byte("ticket"))
+			conv, err := lh.h.cfg.Journal.Ensure(journal.Channel(4, "t"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tools := lh.tools.Tools()
+			i := slices.IndexFunc(tools, func(x relaytool.Tool) bool { return x.Name == relaytool.ToolFetchAttachment })
+			r, err := tools[i].Call(mcphost.Call{SessionKey: conv.ID, Args: []byte(`{"id":"2/ab/book.acsm"}`), Downloads: tc.downloads})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := os.ReadFile(filepath.Join(lh.h.convDir(conv.ID), InboxDir, "book.acsm"))
+			if link, saved := len(r.Downloads) == 1, string(b) == "ticket"; link != tc.wantLink || saved == tc.wantLink {
+				t.Fatalf("link %v, saved %v: %+v", link, saved, r)
+			}
+		})
 	}
 }

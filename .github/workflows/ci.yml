@@ -13,7 +13,11 @@ jobs:
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
           go-version-file: go.mod
-      - run: make all
+      - name: Get fir for the e2e tests
+        run: scripts/ci-fir.sh "$RUNNER_TEMP/fir"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: make all FIR_BIN="$RUNNER_TEMP/fir/fir"
       - name: Check tree is clean
         run: |
           if [ -n "$(git status --porcelain)" ]; then
