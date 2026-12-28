@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The turn footer shows the topic state: `✅ done` (for `done` and `fyi`), `👉 needs you`, `⏳ waiting` or `⛔ blocked`. It shows nothing when no state is recorded, and never `✅ done` while a schedule is pending or when the turn was stopped early.
+
 ## [0.98.4] - 2026-12-26
 
 ### Added

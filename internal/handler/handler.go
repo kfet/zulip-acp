@@ -1835,7 +1835,8 @@ func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string,
 	split.Append(suffix)
 	hash := repeatHash(sink.messageText() + suffix)
 	pending := h.Schedules(token)
-	sink.setSchedMarker(h.schedMarker(st, pending))
+	stopped := stop != "" && stop != acp.StopReasonEndTurn
+	sink.setMarkers(h.stateMarker(conv.ID, stopped || len(pending) > 0), h.schedMarker(st, pending))
 	sink.maybeAppendFooter()
 	cerr := split.Close(fctx, "")
 	// The first reply id is read BEFORE the repost, which replaces the

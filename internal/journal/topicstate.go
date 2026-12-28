@@ -21,15 +21,17 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/kfet/acp-kit/statusline"
 )
 
 // The topic states, in the order the `topic_state` tool lists them.
 const (
-	StateNeedsYou = "needs_you"
-	StateFYI      = "fyi"
-	StateWaiting  = "waiting"
-	StateBlocked  = "blocked"
-	StateDone     = "done"
+	StateNeedsYou = statusline.StateNeedsYou
+	StateFYI      = statusline.StateFYI
+	StateWaiting  = statusline.StateWaiting
+	StateBlocked  = statusline.StateBlocked
+	StateDone     = statusline.StateDone
 )
 
 // States is every topic state, in the order the tool lists them.

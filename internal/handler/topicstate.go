@@ -6,8 +6,9 @@
 // which need a look. Zulip's resolve mark does not mean "done", and
 // who wrote last does not help: the agent writes last almost always.
 // So the relay keeps one persistent fact per topic (journal.TopicState)
-// and renders it two ways: the ⁇ glyph on a needs_you topic
-// (topicstatus.go), and the `!inbox` list.
+// and renders it three ways: the ⁇ glyph on a needs_you topic
+// (topicstatus.go), the `!inbox` list, and a segment of the turn footer
+// ("✅ done"), so the user need not ask whether the work is finished.
 //
 // # Who records it
 //
@@ -38,6 +39,7 @@ import (
 	"github.com/kfet/acp-kit/command"
 	"github.com/kfet/acp-kit/convo"
 	"github.com/kfet/zulip-acp/internal/journal"
+	"github.com/kfet/zulip-acp/internal/statusline"
 )
 
 // Verbs of the two commands.
@@ -131,6 +133,17 @@ func (h *Handler) recordState(conv journal.Conv, s journal.TopicState) (bool, er
 	h.settleStatus(conv.ID, 0)
 	h.viewsDirty()
 	return true, nil
+}
+
+// stateMarker is the footer segment for convID's topic state as it is
+// at the end of the turn, or "" when none is recorded. live keeps the
+// footer from saying done (statusline.StateSegment).
+func (h *Handler) stateMarker(convID string, live bool) string {
+	c, ok := h.cfg.Journal.LookupID(convID)
+	if !ok || c.State == nil {
+		return ""
+	}
+	return statusline.StateSegment(c.State.State, live)
 }
 
 // delivered reports whether a state means the topic has a result.

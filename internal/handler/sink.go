@@ -46,6 +46,8 @@ type streamingSink struct {
 	// schedMarker is the relay-owned schedule segment for the footer
 	// (see schedmark.go). Set once, just before maybeAppendFooter.
 	schedMarker string
+	// stateMarker is the topic-state segment ("✅ done"), or "".
+	stateMarker string
 	// notice is the latest out-of-band operational message from the
 	// agent, shown on the live placeholder. Latest-wins: a retry
 	// notice is only interesting while it is current.
@@ -502,10 +504,11 @@ func (s *streamingSink) cacheMeta(n acp.SessionNotification) {
 	}
 }
 
-// setSchedMarker installs the schedule segment the footer carries.
-func (s *streamingSink) setSchedMarker(m string) {
+// setMarkers installs the relay-owned segments the footer carries: the
+// topic state and the schedule.
+func (s *streamingSink) setMarkers(state, sched string) {
 	s.statusMu.Lock()
-	s.schedMarker = m
+	s.stateMarker, s.schedMarker = state, sched
 	s.statusMu.Unlock()
 }
 
@@ -558,7 +561,7 @@ func (s *streamingSink) maybeAppendFooter() {
 		return
 	}
 	s.footerEmitted = true
-	footer := statusline.FooterWith(s.status, s.schedMarker)
+	footer := statusline.FooterWith(s.status, s.stateMarker, s.schedMarker)
 	s.statusMu.Unlock()
 	if footer == "" || strings.TrimSpace(s.split.Transcript()) == "" {
 		return

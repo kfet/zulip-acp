@@ -1049,6 +1049,11 @@ Decisions, and why:
 - **Reasons cannot notify.** A reason is shown in `!inbox` and posted in a
   parent topic, where its author did not write, so the journal silences
   every mention in it (`@*` → `@_*`).
+- **The footer shows it.** A user had to ask "done?" although the state was
+  recorded, because only `!inbox` showed it. `stateMarker` puts the state in the
+  turn footer (`statusline.StateSegment` in acp-kit): `fyi` and `done` both read
+  `✅ done`. No state shows nothing: the relay does not infer it, because a
+  false `✅` is worse than none. A pending schedule or a stopped turn hides it.
 - **`!inbox` is bounded.** One message, under Zulip's 10000 code-point limit,
   with a "…and N more" line. DMs, retired conversations, done topics and
   topics outside the served channels are left out. The `inbox` loopback tool

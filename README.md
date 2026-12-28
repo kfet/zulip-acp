@@ -1072,6 +1072,10 @@ topic. So each topic can carry a STATE that lasts across turns:
 - `blocked` — the agent cannot continue, and an answer alone will not fix it.
 - `done` — nothing is left to read or do. `!inbox` leaves it out.
 
+The footer of each answer shows the state: `✅ done` (for `done` and `fyi`),
+`👉 needs you`, `⏳ waiting` or `⛔ blocked`. With no state it shows nothing. It
+never says done while a schedule is pending or when the turn was stopped early.
+
 A new topic has no state. The agent records a state with the `topic_state`
 loopback tool (needs `relay_mcp`) only when it changes; it is not asked to state
 it every turn. You override it with `!state <state> [reason]`. `!new` keeps it.

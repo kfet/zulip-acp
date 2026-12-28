@@ -94,6 +94,9 @@ func TestFooterWith(t *testing.T) {
 	if got := FooterWith(s, ""); got != Footer(s) {
 		t.Fatalf("empty extra = %q, want Footer's %q", got, Footer(s))
 	}
+	if got, want := FooterWith(s, "✅ done", "⏰ fired"), "\n\n*🏛️ opus-5.5 • ✅ done • ⏰ fired*"; got != want {
+		t.Fatalf("FooterWith = %q, want %q", got, want)
+	}
 	// The marker renders even with no model known.
 	if got, want := FooterWith(Status{}, "⏰ −1"), "\n\n*⏰ −1*"; got != want {
 		t.Fatalf("FooterWith = %q, want %q", got, want)

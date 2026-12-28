@@ -44,6 +44,9 @@ var ParseMeta = kit.ParseMeta
 // qualified "<provider>/<model>" id.
 var ProviderEmojiForModel = kit.ProviderEmojiForModel
 
+// StateSegment re-exports the shared footer text of a topic state.
+var StateSegment = kit.StateSegment
+
 // ShortModelName derives the compact display name shown next to the
 // provider emoji from a fully qualified model id
 // ("anthropic/claude-opus-4-5-20251001" → "opus-4.5"). Lossy by
@@ -62,17 +65,19 @@ var ShortModelName = kit.ShortModelName
 // The leading blank line is part of the footer, not the caller's job:
 // it is what stops Zulip's markdown renderer folding the italic line
 // into the answer's last paragraph.
-func Footer(s Status) string { return FooterWith(s, "") }
+func Footer(s Status) string { return FooterWith(s) }
 
-// FooterWith is Footer with one relay-owned segment appended after the
-// agent's — today, the schedule marker (see the handler's schedmark.go).
-// An empty extra renders exactly as Footer. A non-empty extra renders
-// even when every status segment is empty: the marker reports a change
-// the user must see, whether or not the model is known.
-func FooterWith(s Status, extra string) string {
+// FooterWith is Footer with relay-owned segments appended after the
+// agent's: the topic state and the schedule marker (see the handler's
+// stateMarker and schedmark.go). An empty extra is dropped. A non-empty
+// one renders even when every status segment is empty: it reports
+// something the user must see, whether or not the model is known.
+func FooterWith(s Status, extra ...string) string {
 	segs := kit.Segments(s)
-	if extra != "" {
-		segs = append(segs, extra)
+	for _, e := range extra {
+		if e != "" {
+			segs = append(segs, e)
+		}
 	}
 	l := strings.Join(segs, " • ")
 	if l == "" {
