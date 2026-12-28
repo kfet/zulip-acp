@@ -51,7 +51,8 @@ import (
 // options menu usable on a phone, where zform buttons do not render.
 // Then :wastebasket: on the relay's last message arms an archive
 // (archive.go), and :fork_and_knife: on any message spins that message
-// out into its own topic (branch.go). All three are RELAY actions
+// out into its own topic, or :bulb: opens a topic that proposes system
+// changes from it (branch.go). All three are RELAY actions
 // rather than agent turns — a command, a destructive control, and a
 // topic-creating one must not depend on the model choosing to call a
 // tool — so they hook in before the agent is involved, seeing the

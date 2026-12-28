@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `:bulb:` on a message, or `!improve [text]`, opens a new topic where the agent finds what in the system caused the problem at that message, checks past sessions for the same problem, and proposes a change. The new session forks at that message, as with `:fork_and_knife:`. `bulb` is now a reserved emoji for `quick_models`.
+
 ## [0.99.0] - 2026-12-28
 
 ### Added

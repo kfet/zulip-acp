@@ -778,6 +778,8 @@ type Handler struct {
 	// rather than being given a second one. A bounded hint like the
 	// four above — see alreadyBranched.
 	branchedMsgs *msgIndex
+	// improvedMsgs is the same for :bulb:.
+	improvedMsgs *msgIndex
 
 	// schedMu guards schedTurns: per conversation token, what the
 	// running turn did to the schedule set (see schedmark.go).
@@ -900,6 +902,7 @@ func New(cfg Config) (*Handler, error) {
 		userNames:      newMsgIndex(reactionIndexSize),
 		linkMsgs:       newMsgIndex(linkIndexSize),
 		branchedMsgs:   newMsgIndex(reactionIndexSize),
+		improvedMsgs:   newMsgIndex(reactionIndexSize),
 		lastOwn:        map[string]int64{},
 		archivePending: map[string]*pendingArchive{},
 		lastWarning:    map[string]int64{},

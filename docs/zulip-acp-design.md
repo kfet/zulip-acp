@@ -445,6 +445,12 @@ only in how the plan is filled, and every difference is forced:
 - **No confirmation cycle**, unlike `:wastebasket:`. Branching destroys
   nothing; the worst case is one extra topic holding one message.
 
+`:bulb:` and `!improve [text]` are the same branch with another job: the new
+session proposes changes to the system itself. `improved` sets the title
+(`Improve: <origin topic>`) and one note (`prompts/notes/improve.md`) on the
+plan; all else is shared. Taps are remembered per emoji, so one message can
+have both topics.
+
 #### The branch forks the origin session
 
 When the origin has an agent session, the branch forks it (ACP

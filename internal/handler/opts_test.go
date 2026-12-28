@@ -1038,17 +1038,17 @@ func TestDecoratePlacesTheLineWithTheRelayCommands(t *testing.T) {
 		{
 			name: "next to !help",
 			out:  "Available commands:\n\n- `!help` — show this\n- `!status` — state\n\nAgent commands:\n\n- `!reload`\n",
-			want: "Available commands:\n\n- `!help` — show this\n" + optsHelpLine + branchHelp + stateHelp + settingsHelp() + "- `!status` — state\n\nAgent commands:\n\n- `!reload`\n",
+			want: "Available commands:\n\n- `!help` — show this\n" + optsHelpLine + branchHelp + improveHelp + stateHelp + settingsHelp() + "- `!status` — state\n\nAgent commands:\n\n- `!reload`\n",
 		},
 		{
 			name: "no !help bullet to anchor to",
 			out:  "Commands:\n\n- `!status`\n",
-			want: "Commands:\n\n- `!status`\n" + optsHelpLine + branchHelp + stateHelp + settingsHelp(),
+			want: "Commands:\n\n- `!status`\n" + optsHelpLine + branchHelp + improveHelp + stateHelp + settingsHelp(),
 		},
 		{
 			name: "unterminated !help bullet",
 			out:  "- `!help` — show this",
-			want: "- `!help` — show this\n" + optsHelpLine + branchHelp + stateHelp + settingsHelp(),
+			want: "- `!help` — show this\n" + optsHelpLine + branchHelp + improveHelp + stateHelp + settingsHelp(),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -41,6 +41,13 @@
 // topic, so branched message ids are remembered and a repeat tap
 // replies with a link to the topic that already exists.
 //
+// # :bulb: and `!improve`
+//
+// The same branch with another purpose: the new session looks at what
+// went wrong at that message and proposes changes to the system itself.
+// Only the title and one note in the prompt differ (see improved), and
+// `!improve` needs no text.
+//
 // # Context is PULLED, never pushed
 //
 // The relay writes NO summary of the origin. It records a parent
@@ -112,6 +119,14 @@ const (
 	// worst case is one extra topic holding one message.
 	branchEmoji = "fork_and_knife"
 
+	// improveVerb and improveEmoji start the improve form of a branch.
+	improveVerb  = "improve"
+	improveEmoji = "bulb"
+	improveHelp  = "- `" + command.DisplaySigil + improveVerb + " [text]` — open a new topic that proposes changes to the system itself, from what went wrong here (or react :" + improveEmoji + ": on the message where it went wrong)\n"
+
+	// improvePrefix starts the title of an improve topic.
+	improvePrefix = "Improve: "
+
 	// branchTimeout bounds the API calls one `!branch` costs: a topic
 	// listing, the seed message, and the pointer message. It runs on
 	// the event loop, so it must not be able to wedge intake.
@@ -141,6 +156,18 @@ type branchRequest struct {
 // explanation — telling someone who typed the right command that it
 // does not exist would be the worst of both answers.
 func isBranchCommand(text string) (string, bool) {
+	return cutVerb(text, branchVerb, branchAlias)
+}
+
+// isImproveCommand reports whether text names `!improve`, returning
+// everything after the verb. A bare `!improve` is complete.
+func isImproveCommand(text string) (string, bool) {
+	return cutVerb(text, improveVerb)
+}
+
+// cutVerb reports whether text is a command with one of verbs,
+// returning everything after the verb.
+func cutVerb(text string, verbs ...string) (string, bool) {
 	body, ok := command.StripSigil(strings.TrimSpace(text))
 	if !ok {
 		return "", false
@@ -149,10 +176,12 @@ func isBranchCommand(text string) (string, bool) {
 	if i := strings.IndexAny(body, " \t\n"); i >= 0 {
 		verb, rest = body[:i], body[i+1:]
 	}
-	if !strings.EqualFold(verb, branchVerb) && !strings.EqualFold(verb, branchAlias) {
-		return "", false
+	for _, v := range verbs {
+		if strings.EqualFold(verb, v) {
+			return rest, true
+		}
 	}
-	return rest, true
+	return "", false
 }
 
 // parseBranch splits the argument into an optional channel and the
@@ -221,6 +250,43 @@ func (h *Handler) branchCommand(ctx context.Context, m *zulipproto.Message, key 
 	})
 }
 
+// improveCommand is `!improve [text]`. It takes no channel: the topic
+// opens beside the one it is about.
+func (h *Handler) improveCommand(ctx context.Context, m *zulipproto.Message, key journal.Key, arg string) {
+	if key.IsDM() {
+		h.reply(ctx, key, fmt.Sprintf("`%s%s` opens a topic in the same channel, and a direct message is in no channel. Send it in a channel topic.",
+			command.DisplaySigil, improveVerb))
+		return
+	}
+	dest, name, err := h.branchDestination(key, "")
+	if err != nil {
+		h.reply(ctx, key, err.Error())
+		return
+	}
+	h.performBranch(ctx, improved(branchPlan{
+		Origin:  key,
+		Dest:    dest,
+		Channel: name,
+		Actor:   m,
+		Parent:  journal.Parent{Key: key, MessageID: m.ID},
+		Text:    strings.TrimSpace(arg),
+		Ack:     m.ID,
+		Gesture: command.DisplaySigil + improveVerb,
+	}))
+}
+
+// improved turns a branch plan into an improve plan: a title that says
+// which topic it is about, and the note that says what the user wants.
+func improved(p branchPlan) branchPlan {
+	about := []rune(improvePrefix + journal.BaseTopic(p.Origin.Topic))
+	if len(about) > autotopic.MaxLen {
+		about = about[:autotopic.MaxLen]
+	}
+	p.Title = strings.TrimSpace(string(about))
+	p.Note = prompts.Note("improve", nil)
+	return p
+}
+
 // branchPlan is everything both entry points have settled before the
 // shared half runs: where the branch is going, who asked for it, what
 // it says, and which message the branch hangs off.
@@ -269,6 +335,10 @@ type branchPlan struct {
 	// through the collision walk. Empty means "derive it from Text",
 	// which is what both human entry points do.
 	Title string
+	// Note, when set, tells the new session what the branch is for. It
+	// follows Text in the first prompt. Such a branch has a Title that
+	// already says what it is about, so it gets no rename hint.
+	Note string
 	// Quiet suppresses the "branched → …" pointer in the origin. The
 	// `branch` tool sets it, because it posts ONE message for all the
 	// branches of a call instead (see BranchTasks).
@@ -411,8 +481,14 @@ func (h *Handler) branchOnce(ctx context.Context, p branchPlan) (journal.Conv, s
 // tapping :fork_and_knife: while the origin agent is mid-answer costs
 // that answer nothing.
 func (h *Handler) BranchReaction(ctx context.Context, conv journal.Conv, ev zulipproto.Event, m *zulipproto.Message) bool {
-	if ev.EmojiName != branchEmoji {
+	improve := ev.EmojiName == improveEmoji
+	if ev.EmojiName != branchEmoji && !improve {
 		return false
+	}
+	// A fork and an improve of one message are two different topics.
+	seen := h.branchedMsgs
+	if improve {
+		seen = h.improvedMsgs
 	}
 	// Un-reacting is not an action. A branch has created a topic, a
 	// conversation and a turn; retracting the emoji cannot undo any of
@@ -443,7 +519,7 @@ func (h *Handler) BranchReaction(ctx context.Context, conv journal.Conv, ev zuli
 	// Two people reading the same message will tap the same emoji on
 	// it. The second tap must not open "… (2)" next door: it is
 	// answered with a link to the topic the first tap created.
-	if link, ok := h.alreadyBranched(conv.ID, ev.MessageID); ok {
+	if link, ok := h.alreadyBranched(seen, conv.ID, ev.MessageID); ok {
 		h.reply(ctx, conv.Key, "That message has already been branched → "+link)
 		return true
 	}
@@ -463,10 +539,11 @@ func (h *Handler) BranchReaction(ctx context.Context, conv journal.Conv, ev zuli
 		m = &got
 	}
 	text := strings.TrimSpace(m.Content)
-	if text == "" {
+	if text == "" && !improve {
 		// An attachment-only message, or one whose body has since been
 		// edited away. There is nothing to name a topic after and
-		// nothing to prompt with.
+		// nothing to prompt with. An improve has its own title and
+		// note, so it needs no text.
 		h.reply(ctx, conv.Key, fmt.Sprintf("There is no text in that message to branch. Say what the new topic is about instead: `%s%s <text>`.",
 			command.DisplaySigil, branchVerb))
 		return true
@@ -482,7 +559,7 @@ func (h *Handler) BranchReaction(ctx context.Context, conv journal.Conv, ev zuli
 	// message is the honest way to say that, because everything
 	// downstream asks a message who sent it.
 	actor := &zulipproto.Message{SenderID: ev.UserID, SenderName: who}
-	branched, ok := h.performBranch(ctx, branchPlan{
+	plan := branchPlan{
 		Origin:  conv.Key,
 		Dest:    dest,
 		Channel: name,
@@ -496,8 +573,12 @@ func (h *Handler) BranchReaction(ctx context.Context, conv journal.Conv, ev zuli
 		Parent:  journal.Parent{Key: conv.Key, MessageID: ev.MessageID},
 		Text:    text,
 		Ack:     ev.MessageID,
-		Gesture: ":" + branchEmoji + ":",
-	})
+		Gesture: ":" + ev.EmojiName + ":",
+	}
+	if improve {
+		plan = improved(plan)
+	}
+	branched, ok := h.performBranch(ctx, plan)
 	if !ok {
 		// performBranch has already said why in the origin topic. The
 		// reaction is still consumed: it was plainly aimed at the
@@ -507,12 +588,12 @@ func (h *Handler) BranchReaction(ctx context.Context, conv journal.Conv, ev zuli
 	}
 	// Remembered only on success, so a branch that failed can be
 	// retried by tapping again.
-	h.rememberBranched(conv.ID, ev.MessageID, branched.ID)
+	rememberBranched(seen, conv.ID, ev.MessageID, branched.ID)
 	return true
 }
 
-// alreadyBranched reports the topic a previous :fork_and_knife: on this
-// message opened, if there was one.
+// alreadyBranched reports the topic a previous tap of the same emoji on
+// this message opened, if there was one. seen is the index of that emoji.
 //
 // The pair is (conversation, message) rather than the message alone:
 // message ids are realm-unique, but a conversation can be retired and
@@ -522,8 +603,8 @@ func (h *Handler) BranchReaction(ctx context.Context, conv journal.Conv, ev zuli
 // Like every other cache in reaction.go this is a bounded HINT. Losing
 // an entry to eviction costs at most one extra topic, never
 // correctness.
-func (h *Handler) alreadyBranched(convID string, msgID int64) (string, bool) {
-	v, ok := h.branchedMsgs.get(msgID)
+func (h *Handler) alreadyBranched(seen *msgIndex, convID string, msgID int64) (string, bool) {
+	v, ok := seen.get(msgID)
 	if !ok {
 		return "", false
 	}
@@ -551,8 +632,8 @@ func (h *Handler) alreadyBranched(convID string, msgID int64) (string, bool) {
 
 // rememberBranched records that a message has been branched, and into
 // which conversation.
-func (h *Handler) rememberBranched(convID string, msgID int64, branchedID string) {
-	h.branchedMsgs.put(msgID, convID+"\x00"+branchedID)
+func rememberBranched(seen *msgIndex, convID string, msgID int64, branchedID string) {
+	seen.put(msgID, convID+"\x00"+branchedID)
 }
 
 // authorOf names who WROTE a message, for branchPlan.Author.
@@ -731,13 +812,18 @@ func (h *Handler) branchPrompt(p branchPlan, title string, forked bool) string {
 	parent, text := p.Parent, p.Text
 	origin := h.originLink(parent.Key, parent.MessageID)
 	prompt := fmt.Sprintf("[branched from %s]%s\n%s", origin, h.branchAttribution(p), text)
+	if p.Note != "" {
+		prompt += "\n\n" + p.Note
+	}
 	if h.cfg.Loopback != nil {
 		if forked {
 			prompt += "\n\n" + prompts.Note("branch-forked", historyTool) + " " + forkOriginLive()
 		} else {
 			prompt += "\n\n" + prompts.Note("branch-fresh", historyTool)
 		}
-		prompt += renameHint(title)
+		if p.Note == "" {
+			prompt += renameHint(title)
+		}
 	} else if forked {
 		prompt += "\n\n[relay] " + forkOriginLive()
 	}

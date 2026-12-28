@@ -296,6 +296,7 @@ offer the same surface.
 | `!skills [name]` | owner only: list the skills whose directory holds scripts, or one skill's scripts |
 | `!run <skill> [script] [args…]` | owner only: run one of those scripts on the relay host — no agent, no LLM |
 | `!branch [#**channel**] <text>` | spin `<text>` out into a new topic that can read this one (or react `:fork_and_knife:` on a message to spin that message out) |
+| `!improve [text]` | open a new topic that proposes changes to the system itself, from what went wrong here (or react `:bulb:` on the message where it went wrong) |
 | `!new` | retire this conversation and start a fresh one |
 | `!stop` | interrupt the turn currently running here |
 | `!schedules` | list the prompts the agent has armed here (needs `relay_mcp`) |
@@ -310,7 +311,7 @@ offer the same surface.
 Older spellings still work and are not going away: `!models`, `!relay`,
 `!bot`, `!whoami`, `!reset`, `!cancel-login`.
 
-`!opts`, `!archive` and `!branch` are the commands that are **not** in the
+`!opts`, `!archive`, `!branch` and `!improve` are the commands that are **not** in the
 shared broker: each needs something only Zulip has — a button widget, a
 cross-channel topic move, a topic to create. `!think`, `!fir`, `!skills` and
 `!run` are also the relay's own today.
@@ -689,11 +690,11 @@ something or plainly asks for something; and never send a "thanks!"-style
 acknowledgement. Set `"reactions": false` if you would rather a stray `:+1:`
 never cost a turn.
 
-The two **relay-side** gestures — `:wastebasket:` to archive, `:fork_and_knife:`
-to branch — ride the same path and are consumed *before* the agent is involved,
+The three **relay-side** gestures — `:wastebasket:` to archive, `:fork_and_knife:`
+to branch, `:bulb:` to improve — ride the same path and are consumed *before* the agent is involved,
 so they never cost a turn and never reach the model. They do, however, share its
 off switch: `"reactions": false` disables them along with everything else, and
-the typed `!archive` and `!branch` remain.
+the typed `!archive`, `!branch` and `!improve` remain.
 
 ### Emoji model switcher (`quick_models`)
 
@@ -749,7 +750,7 @@ Only allowlisted humans count, only on the relay's own messages, and removing a
 reaction does nothing. The switcher works when `"reactions": false` too. At
 load the relay rejects more than 5 entries, a duplicate emoji, an empty model,
 and an emoji that is already a control (`wastebasket`, `fork_and_knife`,
-`gear`, `www`, the `!opts` chips `new`, `octagonal_sign`, `bar_chart`, `check`,
+`bulb`, `gear`, `www`, the `!opts` chips `new`, `octagonal_sign`, `bar_chart`, `check`,
 `alarm_clock`, the menu and sweep emojis, `ack_emoji`). The sweep reaches
 **every** conversation the relay holds, other people's DMs included: any
 allowlisted user can switch all of them with one tap. `:www:` on a relay
@@ -847,6 +848,19 @@ The same `allowed_user_ids` gate that governs messages governs the gesture.
 If the origin's branch-point message is later deleted, or its topic moves to a
 channel the relay no longer serves, `origin: true` simply reports that the
 origin is no longer reachable. It never falls back on the stored name.
+
+#### Improve the system (`:bulb:`, `!improve`)
+
+React `:bulb:` on the message where something went wrong. This is a branch at
+that message, as above, with a different job: the new session finds out what
+in the system (config, prompts, skills, notes, tools) caused the problem,
+checks past sessions for the same problem, and proposes a change. It changes
+nothing until you choose. The new topic is named `Improve: <origin topic>`.
+
+`!improve [text]` does the same from the latest message; the text is optional.
+A message can have one `:fork_and_knife:` topic and one `:bulb:` topic. In a
+direct message there is no channel for the topic, so `!improve` says so and
+`:bulb:` goes to the agent as an ordinary reaction.
 
 ### Linked messages are hydrated
 

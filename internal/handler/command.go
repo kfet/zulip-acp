@@ -230,6 +230,16 @@ func (h *Handler) beforeFilters() []convo.Filter {
 			h.branchCommand(ctx, md.m, md.key, arg)
 			return convo.Handled
 		},
+		// `!improve` is a branch with a fixed purpose.
+		func(ctx context.Context, in *convo.In) convo.Verdict {
+			arg, ok := isImproveCommand(in.Text)
+			if !ok {
+				return convo.Pass
+			}
+			md := metaOf(in)
+			h.improveCommand(ctx, md.m, md.key, arg)
+			return convo.Handled
+		},
 		// `!sched` is this relay's own: it renders the broker's
 		// ScheduleList action with Zulip global times, which only this
 		// relay can draw. Like `!opts` it runs ahead of the
@@ -355,7 +365,7 @@ func (h *Handler) decorate(text, out string) string {
 	if !ok || !strings.EqualFold(strings.TrimSpace(body), "help") || out == "" {
 		return out
 	}
-	extra := optsHelpLine + branchHelp
+	extra := optsHelpLine + branchHelp + improveHelp
 	if h.archiveEnabled() {
 		// Advertised only when it can actually work: a help entry for
 		// a command that answers "not configured here" teaches the

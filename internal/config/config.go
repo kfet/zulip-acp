@@ -267,7 +267,7 @@ var DefaultViewGroups = []ViewGroup{
 // message. A shortlist entry may not take one.
 // The !opts chips, the !opts tick and the schedule mark are included.
 // The delete emoji is configurable; validateQuickModels adds it.
-var reservedQuickEmojis = []string{"wastebasket", "fork_and_knife", "gear", "www",
+var reservedQuickEmojis = []string{"wastebasket", "fork_and_knife", "bulb", "gear", "www",
 	"new", "octagonal_sign", "bar_chart", "check", "alarm_clock"}
 
 // Config is the operator-facing JSON config.
