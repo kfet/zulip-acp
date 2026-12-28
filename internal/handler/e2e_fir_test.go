@@ -16,14 +16,19 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,7 +62,13 @@ type e2eLLM struct {
 
 	mu   sync.Mutex
 	main []string // bodies of non-fork requests, in order
+	// downloaded is the content of the file fir reported as an MCP
+	// download, read while the turn runs: fir may delete it afterwards.
+	downloaded string
 }
+
+// mcpDownload matches the path in fir's note about an MCP download.
+var mcpDownload = regexp.MustCompile(`MCP file downloaded: .*? saved to (\S+)`)
 
 func (m *e2eLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b, _ := io.ReadAll(r.Body)
@@ -80,6 +91,10 @@ func (m *e2eLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	m.mu.Lock()
 	m.main = append(m.main, body)
+	if g := mcpDownload.FindStringSubmatch(body); g != nil {
+		b, _ := os.ReadFile(g[1])
+		m.downloaded = string(b)
+	}
 	m.mu.Unlock()
 	if last.Role == "user" && strings.Contains(string(last.Content), "do the long thing") {
 		m.once.Do(func() { close(m.toolRun) })
@@ -128,7 +143,17 @@ type e2eRig struct {
 	agentDir string
 }
 
+// newE2ERig has an http realm. The relay makes no download link for it, so
+// fetch_attachment saves the file, whatever fir supports.
 func newE2ERig(t *testing.T, side string) *e2eRig {
+	t.Helper()
+	return newE2ERigRealm(t, side, nil)
+}
+
+// newE2ERigRealm lets fir download attachments from realm, a TLS server.
+// fir refuses loopback addresses unless its config lists them; a public
+// realm needs no fir config.
+func newE2ERigRealm(t *testing.T, side string, realm *httptest.Server) *e2eRig {
 	t.Helper()
 	bin := os.Getenv("FIR_BIN")
 	if bin == "" {
@@ -155,6 +180,19 @@ func newE2ERig(t *testing.T, side string) *e2eRig {
 	cmd := []string{bin, "--mode", "acp", "--provider", "mock", "--model", "mock-model"}
 	env := append(os.Environ(), "FIR_AGENT_DIR="+agentDir)
 	cmd = append(cmd, "--acp-session-idle-ttl", "1s")
+	tempBase := "http://zulip.example"
+	if realm != nil {
+		tempBase = realm.URL
+		cert := filepath.Join(dir, "realm.pem")
+		if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: realm.Certificate().Raw}), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		env = append(env, "SSL_CERT_FILE="+cert)
+		mcp := fmt.Sprintf(`{"mcpServers":{%q:{"files":{"allowedOrigins":[%q]}}}}`, zulipmcp.ServerName, realm.URL)
+		if err := os.WriteFile(filepath.Join(agentDir, "mcp.json"), []byte(mcp), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if m := os.Getenv("E2E_REAL_MODEL"); m != "" {
 		cmd, env = []string{bin, "--mode", "acp", "--model", m, "--acp-session-idle-ttl", "1s"}, nil
 	}
@@ -195,9 +233,7 @@ func newE2ERig(t *testing.T, side string) *e2eRig {
 		hh.logMu.Unlock()
 		t.Logf(format, args...)
 	}
-	// An http realm: DownloadLinkFor refuses it, so a fir with MCP
-	// downloads also gets the saved file. acp-kit tests the download path.
-	hh.z.tempBase = "http://zulip.example"
+	hh.z.tempBase = tempBase
 	broker := command.New(ap)
 	var h *Handler
 	tools, err := relaytool.New(relaytool.Config{
@@ -339,7 +375,7 @@ func TestE2EInterjectAbortCancels(t *testing.T) {
 }
 
 // The three ways a file reaches a real fir. None may need MCP files
-// support in fir.
+// support in fir; with support, fetch_attachment must use it.
 
 // wantFile checks that the file is in the inbox with the right bytes, and
 // that the last main request tells the model its path.
@@ -381,6 +417,43 @@ func TestE2EFetchAttachment(t *testing.T) {
 	r.hh.z.setHistory(zulipproto.Message{ID: 1, SenderID: humanID, Content: e2eUploadLink})
 	r.hh.deliver(t, "busy", mention("fetch the file"))
 	r.wantFile(t)
+}
+
+// With an https realm, fir downloads the file itself (MCP files), and the
+// relay saves no copy.
+func TestE2EFetchAttachmentMCPDownload(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("fir trusts the test certificate through SSL_CERT_FILE, which Go reads only on Linux")
+	}
+	var served atomic.Int32
+	realm := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/user_uploads/temporary/tok/"+e2eUploadID {
+			http.NotFound(w, r)
+			return
+		}
+		served.Add(1)
+		io.WriteString(w, e2eUploadData)
+	}))
+	t.Cleanup(realm.Close)
+	r := newE2ERigRealm(t, "", realm)
+	r.hh.z.addUpload("/user_uploads/"+e2eUploadID, "", []byte(e2eUploadData))
+	r.hh.z.setHistory(zulipproto.Message{ID: 1, SenderID: humanID, Content: e2eUploadLink})
+	r.hh.deliver(t, "busy", mention("fetch the file"))
+	if n := served.Load(); n != 1 {
+		t.Errorf("fir downloaded the file %d times, want 1", n)
+	}
+	r.llm.mu.Lock()
+	got := r.llm.downloaded
+	r.llm.mu.Unlock()
+	if got != e2eUploadData {
+		bodies := r.llm.mainBodies()
+		last := bodies[len(bodies)-1]
+		t.Errorf("file at the path the model got = %q; request ends %s", got, last[max(0, len(last)-1500):])
+	}
+	c, _ := r.hh.j.Lookup(journal.Channel(4, "busy"))
+	if _, err := os.Stat(filepath.Join(r.hh.h.convDir(c.ID), InboxDir, "book.acsm")); !os.IsNotExist(err) {
+		t.Errorf("the relay also saved a copy: %v", err)
+	}
 }
 
 // TestE2EInterjectRealModel runs inform against a real model
