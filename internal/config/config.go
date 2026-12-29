@@ -816,11 +816,23 @@ type Files struct {
 	// relay has an upload target (zlite's own, or public_url). 0 is 25.
 	// Keep it at or under the realm's max_file_upload_size.
 	MaxMB int `json:"max_mb,omitempty"`
+	// PublicDownloadLinks lets `fetch_attachment` hand out a Zulip
+	// temporary URL for a file the relay cannot save for the agent
+	// (cwd_mode "agent", or over max_attachment_bytes). Off by default:
+	// anyone who holds that URL can download the file, without a login,
+	// for about 60 seconds.
+	PublicDownloadLinks bool `json:"public_download_links,omitempty"`
 }
 
 // FilesEnabled reports whether the upload endpoint is on.
 func (c *Config) FilesEnabled() bool {
 	return c.Files != nil && c.Files.PublicURL != ""
+}
+
+// FilesPublicDownloadLinks reports whether `fetch_attachment` may hand
+// out a download URL that needs no login.
+func (c *Config) FilesPublicDownloadLinks() bool {
+	return c.Files != nil && c.Files.PublicDownloadLinks
 }
 
 // FilesListen is the upload listener address.

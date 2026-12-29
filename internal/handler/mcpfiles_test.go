@@ -99,21 +99,21 @@ func (c *wireClient) call(t *testing.T, method string, params map[string]any, re
 }
 
 // TestFilesByClientSupport drives the relay's MCP server as three kinds
-// of agent. Each must get the file; only one that declares MCP downloads
-// may get it as a link.
+// of agent. Each must get the file as a path in the inbox, never as a
+// link: a link works without a login.
 func TestFilesByClientSupport(t *testing.T) {
 	declare := func(settings map[string]any) map[string]any {
 		return map[string]any{mcphost.ClientCapabilitiesMeta: map[string]any{
 			"extensions": map[string]any{mcphost.FilesExtension: settings}}}
 	}
 	for _, tc := range []struct {
-		name         string
-		meta         map[string]any
-		link, upload bool
+		name   string
+		meta   map[string]any
+		upload bool
 	}{
-		{"no MCP files", nil, false, false},
-		{"MCP files without downloads", declare(map[string]any{}), false, true},
-		{"MCP files with downloads", declare(map[string]any{"download": map[string]any{}}), true, true},
+		{"no MCP files", nil, false},
+		{"MCP files without downloads", declare(map[string]any{}), true},
+		{"MCP files with downloads", declare(map[string]any{"download": map[string]any{}}), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lh := newLoopHarness(t, newAgent("ok"), nil)
@@ -170,7 +170,7 @@ func TestFilesByClientSupport(t *testing.T) {
 			p := filepath.Join(lh.h.convDir(conv.ID), InboxDir, "book.acsm")
 			b, _ := os.ReadFile(p)
 			saved := string(b) == "ticket" && strings.Contains(res.Content[0].Text, p)
-			if _, link := res.Meta[mcphost.FilesExtension]; link != tc.link || saved == tc.link {
+			if _, link := res.Meta[mcphost.FilesExtension]; link || !saved || lh.z.tempLinks() != 0 {
 				t.Errorf("link %v, saved %v: %+v", link, saved, res)
 			}
 		})

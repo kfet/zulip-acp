@@ -1111,3 +1111,15 @@ func TestResolveRoutesViews(t *testing.T) {
 		t.Fatalf("view effect: %s", d)
 	}
 }
+
+// Download links that need no login are off unless the operator asks.
+func TestFilesPublicDownloadLinksDefaultOff(t *testing.T) {
+	for _, tc := range []struct {
+		files *Files
+		want  bool
+	}{{nil, false}, {&Files{}, false}, {&Files{PublicDownloadLinks: true}, true}} {
+		if got := (&Config{Files: tc.files}).FilesPublicDownloadLinks(); got != tc.want {
+			t.Errorf("%+v: %v", tc.files, got)
+		}
+	}
+}

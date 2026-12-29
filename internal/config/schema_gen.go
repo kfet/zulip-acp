@@ -123,6 +123,7 @@ var Schema = []SchemaField{
 	{Key: "files.public_url", Type: "string", Doc: "PublicURL is the https origin that serves the upload listener. Only the agent (the MCP client) must reach it, not the internet: a tailnet https name (tailscale serve) or an agentbox share is enough. Unset means off, and `send_file` stays inline-only."},
 	{Key: "files.listen", Type: "string", Doc: "Listen is the address the upload listener binds. It must be a loopback address."},
 	{Key: "files.max_mb", Type: "int", Doc: "MaxMB is the largest file `send_file` takes, in MiB, when the relay has an upload target (zlite's own, or public_url). 0 is 25. Keep it at or under the realm's max_file_upload_size."},
+	{Key: "files.public_download_links", Type: "bool", Doc: "PublicDownloadLinks lets `fetch_attachment` hand out a Zulip temporary URL for a file the relay cannot save for the agent (cwd_mode \"agent\", or over max_attachment_bytes). Off by default: anyone who holds that URL can download the file, without a login, for about 60 seconds."},
 	{Key: "delete", Type: "object", Doc: "Delete names a second Zulip bot that performs the delete-emoji topic delete, so the relay bot need not be an administrator. Absent = the relay bot tries itself. See Delete and docs/zulip-acp-design.md."},
 	{Key: "delete.bot_email", Type: "string", Doc: "BotEmail is the delete bot's Zulip e-mail."},
 	{Key: "delete.key_file", Type: "string", Doc: "KeyFile is the absolute path of a file that holds the delete bot's API key. It must not be readable by group or others."},

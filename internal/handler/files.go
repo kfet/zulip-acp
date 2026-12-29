@@ -10,8 +10,9 @@
 //   - DownloadLinker: the attachments linked in the conversation's
 //     recent messages, handed out as Zulip's temporary signed URLs. The
 //     bot's credentials never leave the relay.
-//   - AttachmentSaver: saves the file into inbox/ for an agent that has
-//     no MCP downloads and shares this filesystem.
+//   - AttachmentSaver: saves the file into inbox/ for an agent that
+//     shares this filesystem. It comes first; a link is the opt-in last
+//     resort (Config.PublicDownloadLinks), because it needs no login.
 //
 // Every method takes the broker's conversation token, which relaytool
 // resolves from the MCP connection. There is no way to name another
@@ -147,8 +148,8 @@ func (h *Handler) attachment(token, id string) (command.InboundAttachment, error
 
 // SaveAttachment satisfies command.AttachmentSaver: it downloads one
 // attachment with the bot's credentials into the conversation's inbox/,
-// so `fetch_attachment` works with an agent that has no MCP files
-// support. The id check is the one DownloadLinkFor makes.
+// so `fetch_attachment` needs no link and no MCP files support in the
+// agent. The id check is the one DownloadLinkFor makes.
 //
 // It reports ok=false when the agent does not share this filesystem
 // (cwd_mode "agent") or the file is over MaxAttachmentBytes.
@@ -185,7 +186,13 @@ func (h *Handler) SaveAttachment(token, id string) (string, bool, error) {
 // AttachmentsIn lists for THIS conversation, so a tool call cannot read
 // an upload from elsewhere in the realm. The link is a fresh temporary
 // signed URL, minted now because it expires in about a minute.
+//
+// Whoever holds that URL can download the file without a login, so it is
+// refused unless the operator set PublicDownloadLinks.
 func (h *Handler) DownloadLinkFor(token, id string) (mcphost.DownloadTarget, error) {
+	if !h.cfg.PublicDownloadLinks {
+		return mcphost.DownloadTarget{}, errors.New("the relay cannot save this file for you: it is over max_attachment_bytes, or you do not share the relay's disk. Download links that need no login are off (files.public_download_links)")
+	}
 	found, err := h.attachment(token, id)
 	if err != nil {
 		return mcphost.DownloadTarget{}, err

@@ -36,10 +36,11 @@ const (
 
 // fakeZulip models the surface: a message store plus an upload store.
 type fakeZulip struct {
-	mu     sync.Mutex
-	next   int64
-	bodies map[int64]string
-	topics map[int64]string
+	tempMinted int // TemporaryUpload calls
+	mu         sync.Mutex
+	next       int64
+	bodies     map[int64]string
+	topics     map[int64]string
 	// dms records the recipient set of every message sent as a DM,
 	// keyed by message id. A channel message never appears here.
 	dms         map[int64][]int64
@@ -550,6 +551,7 @@ func (z *fakeZulip) DownloadUpload(ctx context.Context, path string, max int64) 
 func (z *fakeZulip) TemporaryUpload(_ context.Context, path string) (string, int64, string, error) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
+	z.tempMinted++
 	if z.downloadErr != nil {
 		return "", 0, "", z.downloadErr
 	}
@@ -562,6 +564,13 @@ func (z *fakeZulip) TemporaryUpload(_ context.Context, path string) (string, int
 		base = "https://zulip.example"
 	}
 	return base + "/user_uploads/temporary/tok/" + strings.TrimPrefix(path, "/user_uploads/"), int64(len(f.data)), f.ctype, nil
+}
+
+// tempLinks is how many temporary URLs the relay asked for.
+func (z *fakeZulip) tempLinks() int {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	return z.tempMinted
 }
 
 // addUpload makes an attachment exist at an upload path.

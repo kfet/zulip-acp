@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `fetch_attachment` no longer makes a Zulip temporary URL, which anyone who holds it can open without a login for about 60 s. The relay saves the file into `inbox/`, also for an agent with MCP file downloads. For a file it cannot save (`cwd_mode` `agent`, or over `max_attachment_bytes`) the call fails, unless `files.public_download_links` is set.
+
 ## [0.100.0] - 2026-12-28
 
 ### Added

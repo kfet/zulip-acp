@@ -113,6 +113,7 @@ func TestAttachmentsInCapsAndErrors(t *testing.T) {
 
 func TestDownloadLinkFor(t *testing.T) {
 	lh := newLoopHarness(t, newAgent("ok"), nil)
+	lh.h.cfg.PublicDownloadLinks = true
 	lh.z.history = []zulipproto.Message{{ID: 1, Content: "[r](/user_uploads/2/ab/r.pdf) [s](/user_uploads/2/ab/s.bin)"}}
 	lh.z.addUpload("/user_uploads/2/ab/r.pdf", "application/pdf; charset=binary", []byte("12345"))
 	lh.z.addUpload("/user_uploads/2/ab/s.bin", "", []byte("1"))
@@ -332,22 +333,29 @@ func TestFetchAttachmentToolSaves(t *testing.T) {
 	}
 }
 
-// TestFetchAttachmentFollowsTheClient: MCP downloads when the client
-// supports them, a saved file when it does not or no link can be made.
-func TestFetchAttachmentFollowsTheClient(t *testing.T) {
+// TestFetchAttachmentLinkIsOptIn: the relay saves whenever it can and
+// makes no link. When it cannot, a link needs the operator's opt-in.
+func TestFetchAttachmentLinkIsOptIn(t *testing.T) {
 	for _, tc := range []struct {
-		name            string
-		downloads, http bool
-		wantLink        bool
+		name                       string
+		downloads, big, cwd, optIn bool
+		wantSaved, wantLink        bool
 	}{
-		{"client with MCP downloads", true, false, true},
-		{"client without", false, false, false},
-		{"client with, realm not https", true, true, false},
+		{name: "no MCP downloads", wantSaved: true},
+		{name: "MCP downloads", downloads: true, wantSaved: true},
+		{name: "MCP downloads, opted in", downloads: true, optIn: true, wantSaved: true},
+		{name: "too big", downloads: true, big: true},
+		{name: "remote agent", downloads: true, cwd: true},
+		{name: "too big, opted in", downloads: true, big: true, optIn: true, wantLink: true},
+		{name: "remote agent, opted in", downloads: true, cwd: true, optIn: true, wantLink: true},
+		{name: "remote agent, opted in, no MCP downloads", cwd: true, optIn: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lh := newLoopHarness(t, newAgent("ok"), nil)
-			if tc.http {
-				lh.z.tempBase = "http://zulip.example"
+			lh.h.cfg.PublicDownloadLinks = tc.optIn
+			lh.h.cfg.AgentCwd = tc.cwd
+			if tc.big {
+				lh.h.cfg.MaxAttachmentBytes = 2
 			}
 			lh.z.history = []zulipproto.Message{{ID: 1, Content: "[b](/user_uploads/2/ab/book.acsm)"}}
 			lh.z.addUpload("/user_uploads/2/ab/book.acsm", "", []byte("ticket"))
@@ -358,12 +366,15 @@ func TestFetchAttachmentFollowsTheClient(t *testing.T) {
 			tools := lh.tools.Tools()
 			i := slices.IndexFunc(tools, func(x relaytool.Tool) bool { return x.Name == relaytool.ToolFetchAttachment })
 			r, err := tools[i].Call(mcphost.Call{SessionKey: conv.ID, Args: []byte(`{"id":"2/ab/book.acsm"}`), Downloads: tc.downloads})
-			if err != nil {
-				t.Fatal(err)
+			if (err == nil) != (tc.wantSaved || tc.wantLink) {
+				t.Fatalf("err = %v", err)
 			}
 			b, _ := os.ReadFile(filepath.Join(lh.h.convDir(conv.ID), InboxDir, "book.acsm"))
-			if link, saved := len(r.Downloads) == 1, string(b) == "ticket"; link != tc.wantLink || saved == tc.wantLink {
-				t.Fatalf("link %v, saved %v: %+v", link, saved, r)
+			if saved := string(b) == "ticket"; saved != tc.wantSaved {
+				t.Errorf("saved %v: %+v", saved, r)
+			}
+			if link := len(r.Downloads) == 1; link != tc.wantLink || (lh.z.tempLinks() > 0) != tc.wantLink {
+				t.Errorf("link %v, minted %d: %+v", link, lh.z.tempLinks(), r)
 			}
 		})
 	}

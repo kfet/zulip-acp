@@ -543,6 +543,10 @@ type Config struct {
 	// this host. Login commands then run in the sender's own scope.
 	AgentCwd bool
 
+	// PublicDownloadLinks allows DownloadLinkFor to mint a URL that needs
+	// no login. Off, fetch_attachment only saves files into the inbox.
+	PublicDownloadLinks bool
+
 	// Interject, when non-nil, answers a message that arrives during a
 	// running turn from a fork of the session, and lets the fork decide
 	// whether to stop the turn. See interject.go.

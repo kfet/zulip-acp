@@ -143,8 +143,7 @@ type e2eRig struct {
 	agentDir string
 }
 
-// newE2ERig has an http realm. The relay makes no download link for it, so
-// fetch_attachment saves the file, whatever fir supports.
+// newE2ERig is the relay with a real fir and default file settings.
 func newE2ERig(t *testing.T, side string) *e2eRig {
 	t.Helper()
 	return newE2ERigRealm(t, side, nil)
@@ -375,7 +374,7 @@ func TestE2EInterjectAbortCancels(t *testing.T) {
 }
 
 // The three ways a file reaches a real fir. None may need MCP files
-// support in fir; with support, fetch_attachment must use it.
+// support in fir, and none may make a public link by default.
 
 // wantFile checks that the file is in the inbox with the right bytes, and
 // that the last main request tells the model its path.
@@ -419,8 +418,23 @@ func TestE2EFetchAttachment(t *testing.T) {
 	r.wantFile(t)
 }
 
-// With an https realm, fir downloads the file itself (MCP files), and the
-// relay saves no copy.
+// fir supports MCP downloads and the realm is https, so a link is possible.
+// The relay must still save the file and make no link, because a link
+// works without a login.
+func TestE2EFetchAttachmentMakesNoPublicLink(t *testing.T) {
+	r := newE2ERig(t, "")
+	r.hh.z.tempBase = "https://zulip.example"
+	r.hh.z.addUpload("/user_uploads/"+e2eUploadID, "", []byte(e2eUploadData))
+	r.hh.z.setHistory(zulipproto.Message{ID: 1, SenderID: humanID, Content: e2eUploadLink})
+	r.hh.deliver(t, "busy", mention("fetch the file"))
+	r.wantFile(t)
+	if n := r.hh.z.tempLinks(); n != 0 {
+		t.Errorf("the relay made %d public links, want 0", n)
+	}
+}
+
+// A file the relay may not save (over the cap), with download links
+// allowed: fir downloads it itself (MCP files).
 func TestE2EFetchAttachmentMCPDownload(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("fir trusts the test certificate through SSL_CERT_FILE, which Go reads only on Linux")
@@ -436,6 +450,8 @@ func TestE2EFetchAttachmentMCPDownload(t *testing.T) {
 	}))
 	t.Cleanup(realm.Close)
 	r := newE2ERigRealm(t, "", realm)
+	r.hh.h.cfg.PublicDownloadLinks = true
+	r.hh.h.cfg.MaxAttachmentBytes = 2
 	r.hh.z.addUpload("/user_uploads/"+e2eUploadID, "", []byte(e2eUploadData))
 	r.hh.z.setHistory(zulipproto.Message{ID: 1, SenderID: humanID, Content: e2eUploadLink})
 	r.hh.deliver(t, "busy", mention("fetch the file"))
