@@ -678,10 +678,9 @@ type Config struct {
 	// MaxAttachmentTotalBytes caps a whole message's worth. 0 uses the
 	// handler defaults (20 MB and 60 MB).
 	//
-	// Anything over cap is SKIPPED and named in the prompt — the turn
-	// still happens, and the agent is told what it did not get, so it
-	// can ask for a smaller file instead of hallucinating about one it
-	// never saw.
+	// These are caps on AUTOMATIC downloads. Anything over cap is SKIPPED
+	// and named in the prompt — the turn still happens, and the agent can
+	// get the file with fetch_attachment, which has no cap.
 	MaxAttachmentBytes      int64 `json:"max_attachment_bytes,omitempty"`
 	MaxAttachmentTotalBytes int64 `json:"max_attachment_total_bytes,omitempty"`
 
@@ -818,7 +817,7 @@ type Files struct {
 	MaxMB int `json:"max_mb,omitempty"`
 	// PublicDownloadLinks lets `fetch_attachment` hand out a Zulip
 	// temporary URL for a file the relay cannot save for the agent
-	// (cwd_mode "agent", or over max_attachment_bytes). Off by default:
+	// (cwd_mode "agent"). Off by default:
 	// anyone who holds that URL can download the file, without a login,
 	// for about 60 seconds.
 	PublicDownloadLinks bool `json:"public_download_links,omitempty"`

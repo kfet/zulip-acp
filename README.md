@@ -517,7 +517,7 @@ omitted only when `"dms": true` makes it a DM-only relay).
 | `relay_mcp` | `false` | **agent→relay loopback** — let the agent post out of band and schedule prompts back into its own conversation. See below |
 | `interject` | off | **mid-turn quick replies** — `{"enabled": true, "min_conf": 7}`. A message that arrives during a running turn is answered by a fork of the session; the fork decides to just answer, inform the running main turn (fir `_fir/session/steer`; otherwise supersede it) or stop it. Without it, or when the fork fails, the message supersedes the turn |
 | `inbound_attachments` | `true` | download the files a human attaches into the conversation's `inbox/` and put their local paths (and images, inline, where the agent takes them) in front of the agent. See below |
-| `max_attachment_bytes` | `20971520` (20 MB) | cap on ONE inbound attachment; anything larger is skipped and named in the prompt |
+| `max_attachment_bytes` | `20971520` (20 MB) | cap on ONE automatic download; anything larger is skipped and named in the prompt, and the agent can get it with `fetch_attachment` |
 | `max_attachment_total_bytes` | `62914560` (60 MB) | cap on one message's worth of inbound attachments; must be ≥ `max_attachment_bytes` |
 | `max_inline_image_pixels` | `1568` | long-edge ceiling, in pixels, for an image inlined into the prompt; `0` disables downscaling. The file in `inbox/` is always the original |
 | `max_schedule_depth` | — | obsolete, ignored (logged); budgets bound schedules now |
@@ -1228,9 +1228,10 @@ With `relay_mcp` on and fir 1.52.0 or later, the agent gets three file tools
   of them into the conversation's `inbox/`, with the bot's credentials, and
   reports the path. No link leaves the relay, and the agent needs no MCP files
   support.
-  The relay cannot save a file with `cwd_mode` `agent`, or a file over
-  `max_attachment_bytes`: the call then fails. To allow a download link in those
-  cases, set `"files": {"public_download_links": true}`. **Anyone who holds such a
+  It takes any file the Zulip server accepted: `max_attachment_bytes` limits only
+  the automatic downloads.
+  The relay cannot save a file with `cwd_mode` `agent`: the call then fails. To
+  allow a download link in that case, set `"files": {"public_download_links": true}`. **Anyone who holds such a
   link can download the file without a login for about 60 s.** It needs an agent
   with MCP file downloads and a Zulip server on https.
 

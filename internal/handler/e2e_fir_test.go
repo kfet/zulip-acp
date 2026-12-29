@@ -418,6 +418,20 @@ func TestE2EFetchAttachment(t *testing.T) {
 	r.wantFile(t)
 }
 
+// A file over the automatic cap: the relay skips it and tells the model to
+// fetch it, and the fetch works.
+func TestE2EFetchAttachmentOverTheAutomaticCap(t *testing.T) {
+	r := newE2ERig(t, "")
+	r.hh.h.cfg.MaxAttachmentBytes = 2
+	r.hh.z.addUpload("/user_uploads/"+e2eUploadID, "", []byte(e2eUploadData))
+	r.hh.z.setHistory(zulipproto.Message{ID: 1, SenderID: humanID, Content: e2eUploadLink})
+	r.hh.deliver(t, "busy", mention("fetch the file "+e2eUploadLink))
+	if b := r.llm.mainBodies()[0]; !strings.Contains(b, "get it with "+relaytool.ToolFetchAttachment) {
+		t.Error("the model was not told to fetch the skipped file")
+	}
+	r.wantFile(t)
+}
+
 // fir supports MCP downloads and the realm is https, so a link is possible.
 // The relay must still save the file and make no link, because a link
 // works without a login.
@@ -433,8 +447,8 @@ func TestE2EFetchAttachmentMakesNoPublicLink(t *testing.T) {
 	}
 }
 
-// A file the relay may not save (over the cap), with download links
-// allowed: fir downloads it itself (MCP files).
+// A file the relay cannot save for the agent, with download links allowed:
+// fir downloads it itself (MCP files).
 func TestE2EFetchAttachmentMCPDownload(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("fir trusts the test certificate through SSL_CERT_FILE, which Go reads only on Linux")
@@ -451,7 +465,7 @@ func TestE2EFetchAttachmentMCPDownload(t *testing.T) {
 	t.Cleanup(realm.Close)
 	r := newE2ERigRealm(t, "", realm)
 	r.hh.h.cfg.PublicDownloadLinks = true
-	r.hh.h.cfg.MaxAttachmentBytes = 2
+	r.hh.h.cfg.AgentCwd = true
 	r.hh.z.addUpload("/user_uploads/"+e2eUploadID, "", []byte(e2eUploadData))
 	r.hh.z.setHistory(zulipproto.Message{ID: 1, SenderID: humanID, Content: e2eUploadLink})
 	r.hh.deliver(t, "busy", mention("fetch the file"))

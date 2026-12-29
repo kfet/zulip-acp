@@ -86,6 +86,7 @@ type Inner interface {
 	UserByID(ctx context.Context, id int64) (zulipproto.User, error)
 	Upload(ctx context.Context, filename, contentType string, r io.Reader) (string, error)
 	DownloadUpload(ctx context.Context, uploadPath string, max int64) ([]byte, string, error)
+	DownloadUploadTo(ctx context.Context, uploadPath string, w io.Writer) error
 	TemporaryUpload(ctx context.Context, uploadPath string) (url string, size int64, contentType string, err error)
 	AddReaction(ctx context.Context, messageID int64, emoji string) error
 	RemoveReaction(ctx context.Context, messageID int64, emoji string) error

@@ -287,12 +287,32 @@ func TestSaveAttachment(t *testing.T) {
 	if _, _, err := lh.h.SaveAttachment("bad", id); err == nil {
 		t.Fatal("bad token")
 	}
-	// Over the cap: no error, so the tool falls back to a link.
+	// The cap on automatic downloads does not apply, and the same file
+	// again is the same path.
 	lh.h.cfg.MaxAttachmentBytes = 2
-	if _, ok, err := lh.h.SaveAttachment(chanToken("t"), id); ok || err != nil {
-		t.Fatalf("over cap: %v %v", ok, err)
+	if again, ok, err := lh.h.SaveAttachment(chanToken("t"), id); !ok || err != nil || again != p {
+		t.Fatalf("again: %q %v %v", again, ok, err)
 	}
-	lh.h.cfg.MaxAttachmentBytes = 100
+	// Another file of the same name and size gets its own path.
+	lh.z.addUpload("/user_uploads/2/ab/r.pdf", "application/pdf", []byte("54321"))
+	if other, _, err := lh.h.SaveAttachment(chanToken("t"), id); err != nil || other != filepath.Join(inbox, "r-1.pdf") {
+		t.Fatalf("collision: %q %v", other, err)
+	}
+	if es, _ := os.ReadDir(inbox); len(es) != 2 {
+		t.Fatalf("partial files left in the inbox: %v", es)
+	}
+	if _, err := fileSum(filepath.Join(inbox, "none")); err == nil {
+		t.Fatal("sum of a missing file")
+	}
+	if err := os.Chmod(inbox, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := lh.h.SaveAttachment(chanToken("t"), id); err == nil && os.Getuid() != 0 {
+		t.Fatal("read-only inbox")
+	}
+	if err := os.Chmod(inbox, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	lh.z.downloadErr = errors.New("gone")
 	if _, _, err := lh.h.SaveAttachment(chanToken("t"), id); err == nil {
 		t.Fatal("download error")
@@ -344,9 +364,9 @@ func TestFetchAttachmentLinkIsOptIn(t *testing.T) {
 		{name: "no MCP downloads", wantSaved: true},
 		{name: "MCP downloads", downloads: true, wantSaved: true},
 		{name: "MCP downloads, opted in", downloads: true, optIn: true, wantSaved: true},
-		{name: "too big", downloads: true, big: true},
+		{name: "over the automatic cap", big: true, wantSaved: true},
 		{name: "remote agent", downloads: true, cwd: true},
-		{name: "too big, opted in", downloads: true, big: true, optIn: true, wantLink: true},
+		{name: "over the automatic cap, opted in", downloads: true, big: true, optIn: true, wantSaved: true},
 		{name: "remote agent, opted in", downloads: true, cwd: true, optIn: true, wantLink: true},
 		{name: "remote agent, opted in, no MCP downloads", cwd: true, optIn: true},
 	} {

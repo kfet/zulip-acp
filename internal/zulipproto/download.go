@@ -1,6 +1,7 @@
 package zulipproto
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"time"
 )
 
 // UploadPrefix is the path every Zulip attachment link starts with.
@@ -111,9 +113,83 @@ var loginPrefixes = []string{"/accounts/login", "/login"}
 // temporary URL, whose one-shot token is itself the credential.
 // what is the original upload path, used only in error text.
 func (c *Client) fetchUpload(ctx context.Context, rawURL string, auth bool, what string, max int64) ([]byte, string, error) {
+	resp, err := c.openUpload(ctx, rawURL, auth, what, c.hc.Timeout)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	r := io.Reader(resp.Body)
+	if max > 0 {
+		r = io.LimitReader(resp.Body, max+1)
+	}
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return nil, "", fmt.Errorf("zulip: read %s: %w", what, err)
+	}
+	if max > 0 && int64(len(b)) > max {
+		return nil, "", fmt.Errorf("%w: %s is over %d bytes", ErrUploadTooLarge, what, max)
+	}
+	return b, resp.Header.Get("Content-Type"), nil
+}
+
+// DownloadUploadTo is DownloadUpload for a file of any size: it streams
+// the bytes to w and never holds the file in memory. ctx is its only
+// time limit. After an error w may hold a part of the file.
+func (c *Client) DownloadUploadTo(ctx context.Context, uploadPath string, w io.Writer) error {
+	rest, ok := UploadRest(uploadPath)
+	if !ok {
+		return fmt.Errorf("zulip: %q is not a %s path", uploadPath, UploadPrefix)
+	}
+	wrote, err := c.streamUpload(ctx, c.realmURL(UploadPrefix+rest), true, uploadPath, w)
+	if err == nil || wrote {
+		return err
+	}
+	// No file there: the temporary URL, as in DownloadUpload.
+	env, ct, ferr := c.fetchUpload(ctx, c.base+UploadPrefix+rest, true, uploadPath, maxPageBytes)
+	if ferr != nil {
+		return errors.Join(err, ferr)
+	}
+	tmp, ok := temporaryUploadURL(env, ct)
+	if !ok {
+		return err
+	}
+	_, err = c.streamUpload(ctx, c.realmURL(tmp), false, uploadPath, w)
+	return err
+}
+
+// maxPageBytes bounds how much of a JSON response is read to see if it is
+// the temporary-URL envelope, which is far smaller.
+const maxPageBytes = 64 << 10
+
+// streamUpload copies one URL to w. It refuses a page (see isNotFile)
+// before it writes anything; wrote reports that w was written to.
+func (c *Client) streamUpload(ctx context.Context, rawURL string, auth bool, what string, w io.Writer) (wrote bool, err error) {
+	resp, err := c.openUpload(ctx, rawURL, auth, what, 0)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	ct := resp.Header.Get("Content-Type")
+	head, err := io.ReadAll(io.LimitReader(resp.Body, maxPageBytes))
+	if err != nil {
+		return false, fmt.Errorf("zulip: read %s: %w", what, err)
+	}
+	if isNotFile(head, ct) {
+		return false, fmt.Errorf("zulip: %s served %s, not the file", what, ct)
+	}
+	if _, err := io.Copy(w, io.MultiReader(bytes.NewReader(head), resp.Body)); err != nil {
+		return true, fmt.Errorf("zulip: copy %s: %w", what, err)
+	}
+	return true, nil
+}
+
+// openUpload GETs one upload URL and returns its 200 response. The caller
+// closes the body. timeout bounds the request and the body; 0 leaves that
+// to ctx.
+func (c *Client) openUpload(ctx context.Context, rawURL string, auth bool, what string, timeout time.Duration) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, "", fmt.Errorf("zulip: build request: %w", err)
+		return nil, fmt.Errorf("zulip: build request: %w", err)
 	}
 	if auth {
 		req.SetBasicAuth(c.email, c.apiKey)
@@ -121,6 +197,7 @@ func (c *Client) fetchUpload(ctx context.Context, rawURL string, auth bool, what
 	// A copy, so the redirect policy applies to this request only and
 	// the shared client (and its connection pool) is untouched.
 	hc := *c.hc
+	hc.Timeout = timeout
 	hc.CheckRedirect = func(r *http.Request, via []*http.Request) error {
 		for _, p := range loginPrefixes {
 			if strings.HasPrefix(r.URL.Path, p) {
@@ -134,24 +211,13 @@ func (c *Client) fetchUpload(ctx context.Context, rawURL string, auth bool, what
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, "", fmt.Errorf("zulip: GET %s: %w", what, err)
+		return nil, fmt.Errorf("zulip: GET %s: %w", what, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", &APIError{Status: resp.StatusCode, Msg: http.StatusText(resp.StatusCode)}
+		_ = resp.Body.Close()
+		return nil, &APIError{Status: resp.StatusCode, Msg: http.StatusText(resp.StatusCode)}
 	}
-	r := io.Reader(resp.Body)
-	if max > 0 {
-		r = io.LimitReader(resp.Body, max+1)
-	}
-	b, err := io.ReadAll(r)
-	if err != nil {
-		return nil, "", fmt.Errorf("zulip: read %s: %w", what, err)
-	}
-	if max > 0 && int64(len(b)) > max {
-		return nil, "", fmt.Errorf("%w: %s is over %d bytes", ErrUploadTooLarge, what, max)
-	}
-	return b, resp.Header.Get("Content-Type"), nil
+	return resp, nil
 }
 
 // realmURL turns a temporary URL into something fetchable: Zulip

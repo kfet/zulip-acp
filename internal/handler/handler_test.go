@@ -546,6 +546,15 @@ func (z *fakeZulip) DownloadUpload(ctx context.Context, path string, max int64) 
 	return append([]byte(nil), f.data...), f.ctype, nil
 }
 
+// DownloadUploadTo is DownloadUpload with no cap.
+func (z *fakeZulip) DownloadUploadTo(ctx context.Context, path string, w io.Writer) error {
+	b, _, err := z.DownloadUpload(ctx, path, 0)
+	if err == nil {
+		_, err = w.Write(b)
+	}
+	return err
+}
+
 // TemporaryUpload plays the temporary-URL endpoint over the same
 // store as DownloadUpload. tempBase is the realm root it answers under.
 func (z *fakeZulip) TemporaryUpload(_ context.Context, path string) (string, int64, string, error) {

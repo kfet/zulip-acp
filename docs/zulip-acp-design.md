@@ -2075,7 +2075,8 @@ These tools are relay-generic (acp-kit `relaytool`, see acp-kit
 - `command.AttachmentSaver` (Handler): `SaveAttachment` takes an id from the
   same list, downloads it with the bot's credentials and stores it in `inbox/`.
   `fetch_attachment` tries this first, for every client. It reports "cannot
-  save" in `cwd_mode` `agent` and over `max_attachment_bytes`.
+  save" in `cwd_mode` `agent`. It streams to disk, so it has no size cap of its
+  own: the realm's upload limit is the bound.
 - `DownloadLinkFor` is the last resort and is refused unless
   `files.public_download_links` is set: the URL works without a login until it
   expires. The MCP files extension has authenticated targets (`path`, or

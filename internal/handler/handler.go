@@ -218,6 +218,9 @@ type Poster interface {
 	// message carries a link, never a file, so this is the only way
 	// the agent ever sees what a human attached.
 	DownloadUpload(ctx context.Context, uploadPath string, max int64) ([]byte, string, error)
+	// DownloadUploadTo streams an attachment of any size to w. Only
+	// `fetch_attachment` uses it: the agent asked for that one file.
+	DownloadUploadTo(ctx context.Context, uploadPath string, w io.Writer) error
 	// TemporaryUpload mints Zulip's temporary signed URL to an
 	// attachment and measures it. Only `fetch_attachment` uses it:
 	// the URL goes to the agent's client, so it must carry no

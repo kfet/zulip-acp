@@ -1025,3 +1025,16 @@ func TestInboundUndecodableImageStillInlines(t *testing.T) {
 		t.Fatal("the undecodable image was not passed through unchanged")
 	}
 }
+
+// The note about a skipped file names fetch_attachment only when the agent
+// has that tool and it can save the file.
+func TestFetchHint(t *testing.T) {
+	lh := newLoopHarness(t, newAgent("ok"), nil)
+	if got := lh.h.fetchHint(); got != " (get it with fetch_attachment)" {
+		t.Fatalf("hint = %q", got)
+	}
+	lh.h.cfg.AgentCwd = true
+	if got := lh.h.fetchHint(); got != "" {
+		t.Fatalf("remote agent: %q", got)
+	}
+}

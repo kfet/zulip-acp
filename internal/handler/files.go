@@ -22,9 +22,12 @@ package handler
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -40,6 +43,8 @@ import (
 const (
 	// attachmentScan is how many recent messages AttachmentsIn reads.
 	attachmentScan = 100
+	// fetchTimeout bounds one fetch_attachment download.
+	fetchTimeout = 10 * time.Minute
 	// maxListed bounds the attachments AttachmentsIn returns.
 	maxListed = 50
 	// downloadLinkTTL is how long a temporary URL is promised to work.
@@ -151,8 +156,11 @@ func (h *Handler) attachment(token, id string) (command.InboundAttachment, error
 // so `fetch_attachment` needs no link and no MCP files support in the
 // agent. The id check is the one DownloadLinkFor makes.
 //
+// The agent asked for this one file, so MaxAttachmentBytes, the cap on
+// automatic downloads, does not apply: any file Zulip accepted is fetched.
+//
 // It reports ok=false when the agent does not share this filesystem
-// (cwd_mode "agent") or the file is over MaxAttachmentBytes.
+// (cwd_mode "agent").
 func (h *Handler) SaveAttachment(token, id string) (string, bool, error) {
 	if h.cfg.AgentCwd {
 		return "", false, nil
@@ -166,20 +174,58 @@ func (h *Handler) SaveAttachment(token, id string) (string, bool, error) {
 	if !ok {
 		return "", false, errors.New("this conversation is no longer active")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), attachTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
-	data, _, err := h.cfg.Client.DownloadUpload(ctx, zulipproto.UploadPrefix+id, h.cfg.MaxAttachmentBytes)
-	if errors.Is(err, zulipproto.ErrUploadTooLarge) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, fmt.Errorf("download %s: %w", safeName(a.Name), err)
-	}
-	p, err := storeAttachment(filepath.Join(h.convDir(conv.SessionKey()), InboxDir), a.Name, data)
+	p, err := h.streamAttachment(ctx, filepath.Join(h.convDir(conv.SessionKey()), InboxDir), a.Name, zulipproto.UploadPrefix+id)
 	if err != nil {
 		return "", false, fmt.Errorf("save %s: %w", safeName(a.Name), err)
 	}
 	return p, true, nil
+}
+
+// streamAttachment downloads one upload into dir without holding it in
+// memory. The file appears under its name only when it is complete.
+func (h *Handler) streamAttachment(ctx context.Context, dir, name, uploadPath string) (string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(dir, ".fetch-*")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // fails after the rename
+	sum := sha256.New()
+	var size countWriter
+	err = h.cfg.Client.DownloadUploadTo(ctx, uploadPath, io.MultiWriter(tmp, sum, &size))
+	if err = errors.Join(err, tmp.Chmod(0o644), tmp.Close()); err != nil {
+		return "", err
+	}
+	return placeAttachment(dir, name, int64(size),
+		func(path string) bool {
+			got, err := fileSum(path)
+			return err == nil && bytes.Equal(got, sum.Sum(nil))
+		},
+		func(path string) error { return os.Rename(tmp.Name(), path) })
+}
+
+// countWriter counts the bytes written to it.
+type countWriter int64
+
+func (c *countWriter) Write(b []byte) (int, error) {
+	*c += countWriter(len(b))
+	return len(b), nil
+}
+
+// fileSum is the sha-256 of the file at path.
+func fileSum(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	sum := sha256.New()
+	_, err = io.Copy(sum, f)
+	return sum.Sum(nil), err
 }
 
 // DownloadLinkFor satisfies command.DownloadLinker. The id must be one
@@ -191,7 +237,7 @@ func (h *Handler) SaveAttachment(token, id string) (string, bool, error) {
 // refused unless the operator set PublicDownloadLinks.
 func (h *Handler) DownloadLinkFor(token, id string) (mcphost.DownloadTarget, error) {
 	if !h.cfg.PublicDownloadLinks {
-		return mcphost.DownloadTarget{}, errors.New("the relay cannot save this file for you: it is over max_attachment_bytes, or you do not share the relay's disk. Download links that need no login are off (files.public_download_links)")
+		return mcphost.DownloadTarget{}, errors.New("the relay cannot save this file for you, because you do not share its disk. Download links that need no login are off (files.public_download_links)")
 	}
 	found, err := h.attachment(token, id)
 	if err != nil {

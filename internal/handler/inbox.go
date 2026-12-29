@@ -73,6 +73,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"github.com/kfet/acp-kit/relaytool"
 	"github.com/kfet/zulip-acp/internal/imagefit"
 	"github.com/kfet/zulip-acp/internal/prompts"
 	"github.com/kfet/zulip-acp/internal/zulipproto"
@@ -328,13 +329,13 @@ func (h *Handler) fetchOne(ctx context.Context, dir string, ref uploadRef, perFi
 	}
 	name := safeName(ref.Name)
 	if limit <= 0 {
-		return ingested{ref: ref, name: name, skip: fmt.Sprintf("not downloaded: this message's %s attachment budget is used up", humanBytes(h.cfg.MaxAttachmentTotalBytes))}
+		return ingested{ref: ref, name: name, skip: fmt.Sprintf("not downloaded: this message's %s attachment budget is used up%s", humanBytes(h.cfg.MaxAttachmentTotalBytes), h.fetchHint())}
 	}
 	data, ctype, err := h.cfg.Client.DownloadUpload(ctx, ref.Path, limit)
 	if err != nil {
 		h.cfg.Logf("handler: downloading attachment %s: %v", ref.Path, err)
 		if errors.Is(err, zulipproto.ErrUploadTooLarge) {
-			return ingested{ref: ref, name: name, skip: fmt.Sprintf("not downloaded: larger than the %s still available for this message", humanBytes(limit))}
+			return ingested{ref: ref, name: name, skip: fmt.Sprintf("not downloaded: larger than the %s still available for this message%s", humanBytes(limit), h.fetchHint())}
 		}
 		return ingested{ref: ref, name: name, skip: fmt.Sprintf("not downloaded: %v", err)}
 	}
@@ -345,6 +346,15 @@ func (h *Handler) fetchOne(ctx context.Context, dir string, ref uploadRef, perFi
 		return ingested{ref: ref, name: name, skip: fmt.Sprintf("not saved: %v", err)}
 	}
 	return ingested{ref: ref, name: name, local: path, mime: attachMIME(ctype, name, data), size: len(data), data: data}
+}
+
+// fetchHint tells the agent how to get a file the relay skipped for its
+// size. fetch_attachment has no size limit of its own.
+func (h *Handler) fetchHint() string {
+	if h.cfg.Loopback == nil || h.cfg.AgentCwd {
+		return ""
+	}
+	return " (get it with " + relaytool.ToolFetchAttachment + ")"
 }
 
 // renderAttachments turns the outcomes into the prompt suffix and the
@@ -413,6 +423,18 @@ func storeAttachment(dir, name string, data []byte) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
+	return placeAttachment(dir, name, int64(len(data)),
+		func(path string) bool {
+			existing, err := os.ReadFile(path)
+			return err == nil && bytes.Equal(existing, data)
+		},
+		func(path string) error { return os.WriteFile(path, data, 0o644) })
+}
+
+// placeAttachment finds the path for a file of size bytes and calls put to
+// create it there. same reports whether an existing file of that size has
+// the same content.
+func placeAttachment(dir, name string, size int64, same func(path string) bool, put func(path string) error) (string, error) {
 	base := safeName(name)
 	ext := filepath.Ext(base)
 	stem := strings.TrimSuffix(base, ext)
@@ -434,11 +456,11 @@ func storeAttachment(dir, name string, data []byte) (string, error) {
 		// large attachments cost a hundred full-file reads each.
 		info, err := os.Lstat(path)
 		switch {
-		case err == nil && info.Mode().IsRegular() && info.Size() == int64(len(data)):
+		case err == nil && info.Mode().IsRegular() && info.Size() == size:
 			// A read failure here is not an error to report: it only
 			// means this candidate cannot be PROVED identical, and the
 			// answer to that is the next suffix, never overwriting it.
-			if existing, rerr := os.ReadFile(path); rerr == nil && bytes.Equal(existing, data) {
+			if same(path) {
 				return path, nil
 			}
 			continue
@@ -447,7 +469,7 @@ func storeAttachment(dir, name string, data []byte) (string, error) {
 		case !errors.Is(err, os.ErrNotExist):
 			return "", err
 		}
-		if err := os.WriteFile(path, data, 0o644); err != nil {
+		if err := put(path); err != nil {
 			return "", err
 		}
 		return path, nil
