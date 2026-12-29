@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.100.2] - 2026-12-28
+
 ### Fixed
 - `fetch_attachment` takes a file of any size the Zulip server accepted. Since 0.100.1 it refused files over `max_attachment_bytes` (20 MB). It now streams to disk; the cap limits only automatic downloads, and the note about a skipped file tells the agent to fetch it.
 
