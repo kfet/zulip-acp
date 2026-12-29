@@ -691,6 +691,12 @@ type Handler struct {
 	// move. A topic only gets older, so it is not checked again.
 	tooOld sync.Map
 
+	// archiveOffers maps a conv-id to the answer that carries the
+	// relay's own :wastebasket: (see offerArchive). Memory only: after
+	// a restart an old offer stays until its topic is archived, and a
+	// tap on it gets the "react on the last message" hint.
+	archiveOffers sync.Map // string → int64
+
 	// ownEcho and echoWG serve reactWhenVisible.
 	ownEcho *ownEcho
 	echoWG  sync.WaitGroup
@@ -1846,7 +1852,8 @@ func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string,
 	hash := repeatHash(sink.messageText() + suffix)
 	pending := h.Schedules(token)
 	stopped := stop != "" && stop != acp.StopReasonEndTurn
-	sink.setMarkers(h.stateMarker(conv.ID, stopped || len(pending) > 0), h.schedMarker(st, pending))
+	stateMark := h.stateMarker(conv.ID, stopped || len(pending) > 0)
+	sink.setMarkers(stateMark, h.schedMarker(st, pending))
 	sink.maybeAppendFooter()
 	cerr := split.Close(fctx, "")
 	// The first reply id is read BEFORE the repost, which replaces the
@@ -1864,6 +1871,7 @@ func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string,
 		// keys the turn.
 		replyID = kept
 		h.markArmed(fctx, st, pending, kept)
+		h.offerArchive(fctx, conv, kept, stateMark)
 	} else {
 		// Record the chain BEFORE the repost, which may replace the
 		// ids and does its own tracking. In quiet mode this is the
@@ -1875,6 +1883,7 @@ func (h *Handler) runOpts(ctx context.Context, conv journal.Conv, prompt string,
 		// After the repost, which replaces the message ids: the
 		// reaction must sit on the message that stays.
 		h.markArmed(fctx, st, pending, split.TailID())
+		h.offerArchive(fctx, conv, split.TailID(), stateMark)
 		h.recordAnswer(sched, split.TailID(), hash)
 	}
 	h.recordTurn(conv.ID, msgID, replyID, leaf)

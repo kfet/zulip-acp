@@ -936,7 +936,9 @@ A finished conversation can be got out of the way with one gesture: react
 `:wastebasket:` to the relay's **last** message in the topic — or type
 `!archive` (`!arch`) — and the relay posts a warning. React `:wastebasket:` **to
 that warning** and the topic is moved, whole, to `archive_channel`. The relay
-adds `:wastebasket:` to the warning itself, so one tap confirms.
+adds `:wastebasket:` to the warning itself, so one tap confirms. It also adds
+`:wastebasket:` to an answer whose footer says `✅ done`, so one tap there
+starts the archive.
 React `:fire:` (or the `delete.emoji` you configure) instead to **delete** the topic for good. The relay pre-adds
 `:fire:`, and the warning and `!help` name it, only when a delete can succeed: a `delete` block is configured (below),
 or the relay bot is an organisation administrator. Without either, a `:fire:`

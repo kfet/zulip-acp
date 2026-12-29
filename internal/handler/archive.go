@@ -76,6 +76,7 @@ import (
 
 	"github.com/kfet/acp-kit/command"
 	"github.com/kfet/zulip-acp/internal/journal"
+	"github.com/kfet/zulip-acp/internal/statusline"
 	"github.com/kfet/zulip-acp/internal/zulipproto"
 )
 
@@ -330,6 +331,33 @@ func (h *Handler) armArchive(ctx context.Context, conv journal.Conv, who string)
 		return live && cur == id
 	}, h.warningEmojis()...)
 	go h.expireArchive(conv.ID, id)
+}
+
+// doneMark is the footer segment of an answer that finished its topic.
+var doneMark = statusline.StateSegment(journal.StateDone, false)
+
+// offerArchive puts the relay's own :wastebasket: on msgID, the last
+// message of an answer whose footer says "done", so the user starts the
+// archive with one tap. It arms nothing: the tap still gets the warning.
+// An offer on an earlier answer of conv is taken back, because only the
+// last message starts an archive.
+func (h *Handler) offerArchive(ctx context.Context, conv journal.Conv, msgID int64, stateMark string) {
+	if !h.archiveEnabled() || conv.IsDM() || msgID == 0 {
+		return
+	}
+	if old, ok := h.archiveOffers.LoadAndDelete(conv.ID); ok {
+		if err := h.cfg.Client.RemoveReaction(ctx, old.(int64), archiveEmoji); err != nil {
+			h.cfg.Logf("handler: removing :%s: from %d: %v", archiveEmoji, old, err)
+		}
+	}
+	if stateMark != doneMark {
+		return
+	}
+	h.archiveOffers.Store(conv.ID, msgID)
+	h.reactWhenVisible(ctx, msgID, "the finished answer", func() bool {
+		cur, ok := h.archiveOffers.Load(conv.ID)
+		return ok && cur == msgID
+	}, archiveEmoji)
 }
 
 // archiveHelp is the !help line for !archive. It names the delete

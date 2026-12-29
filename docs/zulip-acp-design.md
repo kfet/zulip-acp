@@ -1060,6 +1060,10 @@ Decisions, and why:
   turn footer (`statusline.StateSegment` in acp-kit): `fyi` and `done` both read
   `✅ done`. No state shows nothing: the relay does not infer it, because a
   false `✅` is worse than none. A pending schedule or a stopped turn hides it.
+  An answer that reads `✅ done` also gets the relay's own `:wastebasket:`
+  (`offerArchive`), because the only thing left to do with it is to archive it.
+  The relay adds it, not the agent: the final message has no id until the turn
+  ends.
 - **`!inbox` is bounded.** One message, under Zulip's 10000 code-point limit,
   with a "…and N more" line. DMs, retired conversations, done topics and
   topics outside the served channels are left out. The `inbox` loopback tool
