@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.101.0] - 2026-12-29
+
 ### Added
 - An answer whose footer says `✅ done` now carries the relay's own `:wastebasket:`, so one tap starts the archive. The warning and its confirmation do not change. The next answer in the topic takes the old `:wastebasket:` away.
 
