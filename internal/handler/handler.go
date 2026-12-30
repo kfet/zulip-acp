@@ -664,6 +664,8 @@ type inflightEntry struct {
 	turn   *convo.Turn
 	// started is when the turn began; Busy reports the turn age from it.
 	started time.Time
+	// resumed marks a turn that continues one a reload cut.
+	resumed bool
 }
 
 // Handler implements the event side of the relay.
@@ -673,6 +675,9 @@ type Handler struct {
 	// dropNotes holds, per session key, a note for the agent's next
 	// prompt: the answer text the relay removed as a repeat.
 	dropNotes sync.Map
+	// reloadCuts holds, per session key, a turn CancelForReload cut:
+	// true when it resumes by itself.
+	reloadCuts sync.Map
 	// outOfBand marks, per conversation token, a turn that already put
 	// something in the topic through the post or send_file tool.
 	outOfBand sync.Map
@@ -1521,6 +1526,7 @@ func (h *Handler) startTurnThen(ctx context.Context, conv journal.Conv, prompt s
 	// cancel the very turn that requested it.
 	entry := &inflightEntry{rename: &pendingRename{anchor: anchorID}, started: h.now()}
 	h.noteUserKey(conv)
+	prompt = h.takeResume(conv, prompt)
 	h.endWG.Add(1)
 	h.convo.Start(ctx, convo.Job{
 		Conv:  conv.SessionKey(),
@@ -2027,6 +2033,12 @@ func (h *Handler) failTurn(ctx context.Context, conv journal.Conv, split *rollov
 			h.cfg.TurnCeiling)
 	case errors.Is(c, context.Canceled):
 		suffix = "\n\n*(superseded by your next message)*"
+		if resumes, ok := h.reloadCuts.LoadAndDelete(conv.SessionKey()); ok {
+			suffix = cutFinal
+			if resumes.(bool) {
+				suffix = cutResumes
+			}
+		}
 	case errors.Is(cause, client.ErrAgentDied):
 		// acp-kit re-spawns the agent and re-attaches this topic's
 		// session on the next turn; the raw pipe error helps nobody.
@@ -2503,7 +2515,11 @@ func (h *Handler) cancelInflight(ctx context.Context, convID string) bool {
 // unwind: WaitIdle cannot, because cancelling drops a turn from the
 // inflight registry before it has finished posting.
 func (h *Handler) CancelAll() []string {
-	ids := h.convo.Active().CancelAll(context.Background())
+	return h.describeKeys(h.convo.Active().CancelAll(context.Background()))
+}
+
+// describeKeys names the topic of each turn key, sorted.
+func (h *Handler) describeKeys(ids []string) []string {
 	where := map[string]string{}
 	for _, c := range h.cfg.Journal.Convs() {
 		for _, k := range h.turnKeys(c.ID) {

@@ -63,9 +63,13 @@ the state directory.
 3. `reload.Drain` blocks on `handler.WaitIdle` until every in-flight turn has
    finished posting, bounded by `-reload-drain-deadline` / `reload_drain_seconds`
    (5m). At the deadline the relay logs each blocking topic with its turn age,
-   cancels the remaining turns (the `!update --force` path: `CancelAll`, then
-   `WaitCancelled` bounded by `-drain-deadline`), and goes on. The successor's
-   `MarkInterrupted` annotates the cut messages.
+   cancels the remaining turns (`CancelForReload`, then
+   `WaitCancelled` bounded by `-drain-deadline`), and goes on. Each cut turn
+   gets a one-shot schedule on disk (`Handler.CancelForReload`), so the
+   successor continues it about 30 s later, once. A user message that arrives
+   first takes the resume over. A turn that was already a resume, or a per-user
+   turn, is not resumed: its topic goes to `needs_you`. `MarkInterrupted`
+   annotates the messages of turns that did not unwind.
 4. The MCP loopback's session→token registry is read out
    (`mcphost.Host.ExportTokens`), then `cleanup()` closes the ACP agent, the
    session manager and the MCP host. The host is closed with `CloseForExec`,

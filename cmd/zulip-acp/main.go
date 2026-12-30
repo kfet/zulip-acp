@@ -1070,7 +1070,7 @@ func main() {
 		DiscardQueue:   runner.Discard,
 		Logf:           log.Printf,
 		Busy:           h.Busy,
-		CancelAll:      h.CancelAll,
+		CancelAll:      h.CancelForReload,
 		WaitCancelled:  h.WaitCancelled,
 	})
 

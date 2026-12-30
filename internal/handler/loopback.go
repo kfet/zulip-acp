@@ -492,7 +492,7 @@ func (h *Handler) fireSchedule(ctx context.Context, itp *schedule.Item) (err err
 	// holds nothing else up.
 	// No anchor: a scheduled prompt has no triggering message, so it
 	// cannot rename the topic (see rename.go).
-	entry := &inflightEntry{cancel: cancelTurn, rename: &pendingRename{}, started: h.now()}
+	entry := &inflightEntry{cancel: cancelTurn, rename: &pendingRename{}, started: h.now(), resumed: it.Text == resumeNote()}
 	conv, err = h.claimFired(ctx, conv, entry)
 	if err != nil {
 		return err

@@ -1,0 +1,1 @@
+[relay] A relay reload cut your last turn in this topic before it ended. The user did not stop it. Your tool calls up to then may have taken effect, and commands that were still running were killed. The work of that turn is still open.
