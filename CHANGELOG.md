@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.101.1] - 2026-12-31
+
 ### Fixed
 - A turn that a relay reload cuts at the drain deadline now continues by itself after the reload, once. Before, it stopped for good and its message said "superseded by your next message". A turn that cannot continue says so and sets its topic to `needs_you`; with `relay_mcp` off there is no schedule store, so that is every cut turn.
 
