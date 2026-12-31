@@ -492,7 +492,7 @@ func (h *Handler) fireSchedule(ctx context.Context, itp *schedule.Item) (err err
 	// holds nothing else up.
 	// No anchor: a scheduled prompt has no triggering message, so it
 	// cannot rename the topic (see rename.go).
-	entry := &inflightEntry{cancel: cancelTurn, rename: &pendingRename{}, started: h.now(), resumed: it.Text == resumeNote()}
+	entry := &inflightEntry{cancel: cancelTurn, rename: &pendingRename{}, started: h.now(), resumed: isResume(it.Text)}
 	conv, err = h.claimFired(ctx, conv, entry)
 	if err != nil {
 		return err
@@ -572,6 +572,8 @@ func (h *Handler) claimConvIdle(ctx context.Context, convID string, e *inflightE
 func (h *Handler) endTurn(conv journal.Conv, entry *inflightEntry) {
 	defer h.endWG.Done()
 	defer h.viewsDirty()
+	// However the turn ended, its reload cut is over.
+	h.reloadCuts.Delete(conv.SessionKey())
 	// The topic may have moved since the turn started — markBusy
 	// unresolves it — so act on the topic as it is now.
 	if cur, ok := h.cfg.Journal.LookupID(conv.ID); ok {

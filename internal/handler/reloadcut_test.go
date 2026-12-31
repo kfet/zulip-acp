@@ -166,3 +166,30 @@ func TestReloadCutRaces(t *testing.T) {
 		t.Fatalf("cancelled %v, logs %v", got, lh.logs)
 	}
 }
+
+// TestResumeOutlivesItsWording: a resume armed by an older image, with
+// other wording after the mark, is still known as one.
+func TestResumeOutlivesItsWording(t *testing.T) {
+	if !isResume(resumeNote()) {
+		t.Fatalf("the note does not open with the mark: %q", resumeNote())
+	}
+	lh, conv := cutHarness(t)
+	old := resumeMark + ", in older words."
+	if _, err := lh.store.Add(chanToken("loopback"), old, time.Now().Add(time.Hour), 0, schedule.Budget{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := lh.h.takeResume(conv, "hi"); got != old+"\n\nhi" {
+		t.Fatalf("prompt = %q", got)
+	}
+}
+
+// TestReloadCutMarkEndsWithItsTurn: a cut turn that returns without an
+// error leaves no mark for a later supersede to read.
+func TestReloadCutMarkEndsWithItsTurn(t *testing.T) {
+	lh, conv := cutHarness(t)
+	lh.h.reloadCuts.Store(conv.SessionKey(), true)
+	lh.deliverTurn(t, "loopback", mention("a turn that ends well"))
+	if _, ok := lh.h.reloadCuts.Load(conv.SessionKey()); ok {
+		t.Fatal("the mark outlived its turn")
+	}
+}

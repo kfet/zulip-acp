@@ -2033,7 +2033,7 @@ func (h *Handler) failTurn(ctx context.Context, conv journal.Conv, split *rollov
 			h.cfg.TurnCeiling)
 	case errors.Is(c, context.Canceled):
 		suffix = "\n\n*(superseded by your next message)*"
-		if resumes, ok := h.reloadCuts.LoadAndDelete(conv.SessionKey()); ok {
+		if resumes, ok := h.reloadCuts.Load(conv.SessionKey()); ok {
 			suffix = cutFinal
 			if resumes.(bool) {
 				suffix = cutResumes

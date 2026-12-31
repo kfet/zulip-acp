@@ -21,6 +21,13 @@ const (
 	cutFinal   = "\n\n*(cut by a relay reload — send a message to continue)*"
 )
 
+// resumeMark opens every resume prompt. isResume matches on it, not on the
+// whole note: the image that fires a resume can be newer than the one that
+// armed it, with other wording after the mark.
+const resumeMark = "[relay] A relay reload cut your last turn"
+
+func isResume(text string) bool { return strings.HasPrefix(text, resumeMark) }
+
 func resumeNote() string { return prompts.Note("reload-resume", nil) }
 
 // CancelForReload is CancelAll for a reload whose drain ran out. Nobody
@@ -102,9 +109,9 @@ func (h *Handler) takeResume(conv journal.Conv, prompt string) string {
 	}
 	token := conv.Key.Token()
 	for _, it := range h.cfg.Schedules.List(token) {
-		if it.Text == resumeNote() {
+		if isResume(it.Text) {
 			h.dropResume(token, it.ID)
-			return strings.Join([]string{resumeNote(), prompt}, "\n\n")
+			return strings.Join([]string{it.Text, prompt}, "\n\n")
 		}
 	}
 	return prompt
