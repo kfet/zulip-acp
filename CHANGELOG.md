@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.102.0] - 2027-01-01
+
 ### Changed
 - A turn that a relay reload cuts now continues after up to 3 reloads in a row, not one. So `reload_drain_seconds` can be a few seconds on a relay with `relay_mcp` on: a reload stops the turns and resumes them, and does not wait for them.
 
