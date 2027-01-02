@@ -2,7 +2,10 @@ package handler
 
 import (
 	"context"
+	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +19,11 @@ import (
 // sent during the reload takes the resume over (takeResume).
 const resumeDelay = 30 * time.Second
 
+// maxResumes is how many reload cuts in a row a turn continues after. The
+// limit ends a loop: a turn that reloads the relay, resumes and reloads
+// it again.
+const maxResumes = 3
+
 const (
 	cutResumes = "\n\n*(cut by a relay reload — I will continue in a moment)*"
 	cutFinal   = "\n\n*(cut by a relay reload — send a message to continue)*"
@@ -28,17 +36,42 @@ const resumeMark = "[relay] A relay reload cut your last turn"
 
 func isResume(text string) bool { return strings.HasPrefix(text, resumeMark) }
 
-func resumeNote() string { return prompts.Note("reload-resume", nil) }
+// resumeCountRE reads the count resumeNote writes. The schedule text is
+// the only part of the turn that crosses the exec, so the count is there.
+var resumeCountRE = regexp.MustCompile(`\(Resume (\d+) of \d+\.\)$`)
+
+// resumeNote is the prompt of the nth resume in a row.
+func resumeNote(n int) string {
+	note := prompts.Note("reload-resume", nil)
+	if n > 1 {
+		note += fmt.Sprintf(" (Resume %d of %d.)", n, maxResumes)
+	}
+	return note
+}
+
+// resumeCount is the n of a resumeNote, and 0 for any other text. A
+// resume with no count is the first.
+func resumeCount(text string) int {
+	if !isResume(text) {
+		return 0
+	}
+	if m := resumeCountRE.FindStringSubmatch(text); m != nil {
+		if n, err := strconv.Atoi(m[1]); err == nil {
+			return n
+		}
+		return maxResumes
+	}
+	return 1
+}
 
 // CancelForReload is CancelAll for a reload whose drain ran out. Nobody
 // asked for these turns to stop, so each one gets a one-shot schedule
 // that continues it in the new image. The schedule store is on disk, so
 // it survives the exec.
 //
-// A turn that was itself a resume is not resumed again: two reloads in
-// a row must not turn into a loop. Neither is a per-user turn, because a
-// schedule runs in the shared session. Those topics say so and wait for
-// the user.
+// A turn that already is the last of maxResumes resumes in a row is not
+// resumed again. Neither is a per-user turn, because a schedule runs in
+// the shared session. Those topics say so and wait for the user.
 func (h *Handler) CancelForReload() []string {
 	type cut struct {
 		conv journal.Conv
@@ -52,8 +85,8 @@ func (h *Handler) CancelForReload() []string {
 				continue
 			}
 			cu := cut{conv: c}
-			if k == c.ID && !t.Value.(*inflightEntry).resumed {
-				cu.item = h.armResume(c)
+			if n := t.Value.(*inflightEntry).resumes; k == c.ID && n < maxResumes {
+				cu.item = h.armResume(c, n+1)
 			}
 			// Before the cancel: failTurn reads it as the turn unwinds.
 			h.reloadCuts.Store(k, cu.item != "")
@@ -80,13 +113,13 @@ func (h *Handler) CancelForReload() []string {
 	return h.describeKeys(ids)
 }
 
-// armResume schedules the resume turn of conv and returns its id, or ""
-// when it cannot.
-func (h *Handler) armResume(conv journal.Conv) string {
+// armResume schedules the nth resume in a row of conv and returns its id,
+// or "" when it cannot.
+func (h *Handler) armResume(conv journal.Conv, n int) string {
 	if h.cfg.Schedules == nil {
 		return ""
 	}
-	it, err := h.cfg.Schedules.Add(conv.Key.Token(), resumeNote(), h.now().Add(resumeDelay), 0, schedule.Budget{})
+	it, err := h.cfg.Schedules.Add(conv.Key.Token(), resumeNote(n), h.now().Add(resumeDelay), 0, schedule.Budget{})
 	if err != nil {
 		h.cfg.Logf("handler: cannot resume %s after the reload: %v", h.describe(conv.Key), err)
 		return ""

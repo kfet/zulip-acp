@@ -1020,8 +1020,9 @@ func main() {
 		// The queue must outlive the longest a reload can hold it
 		// unpolled: a turn drains for up to -reload-drain-deadline,
 		// and the server collects an unpolled queue after ten
-		// minutes.
-		QueueLifespan: *reloadDrain + 5*time.Minute,
+		// minutes. A short drain must not ask for less than those
+		// ten: a network outage leaves the queue unpolled too.
+		QueueLifespan: max(*reloadDrain, reload.DefaultReloadDrain) + 5*time.Minute,
 		Handle: func(ctx context.Context, ev zulipproto.Event) {
 			// The served set is updated from the same goroutine that
 			// dispatches messages, so a message can never be judged

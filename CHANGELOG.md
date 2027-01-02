@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- A turn that a relay reload cuts now continues after up to 3 reloads in a row, not one. So `reload_drain_seconds` can be a few seconds on a relay with `relay_mcp` on: a reload stops the turns and resumes them, and does not wait for them.
+
+### Fixed
+- A short `reload_drain_seconds` no longer shortens the lifespan the relay asks for its event queue below Zulip's default of 10 minutes.
+
 ## [0.101.1] - 2026-12-31
 
 ### Fixed

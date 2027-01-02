@@ -485,7 +485,7 @@ omitted only when `"dms": true` makes it a DM-only relay).
 | `session_idle_timeout_seconds` | `1800` | idle session GC |
 | `no_progress_timeout_seconds` | `120` | cut a turn with no agent output **and** no tool activity for this long. Tool calls reset it, so a long-running tool is never cut |
 | `prompt_timeout_seconds` | 7200 | absolute ceiling on one turn, regardless of progress. `0`/unset = 2 hours; a negative value disables the ceiling |
-| `reload_drain_seconds` | 300 | how long a graceful reload waits for turns before it cancels them and re-execs. The `-reload-drain-deadline` flag wins |
+| `reload_drain_seconds` | 300 | how long a graceful reload waits for turns before it cancels them and re-execs. With `relay_mcp` on, a cancelled turn continues after the reload, so a few seconds are enough (1 is the shortest). The `-reload-drain-deadline` flag wins |
 | `system_prompt` | — | appended to the built-in Zulip formatting block |
 | `system_prompt_file` | — | file that REPLACES the built-in Zulip block; a Go text/template with the fields of `internal/prompts/system/prompt.md` (write `:{{.DeleteEmoji}}:` for the delete emoji; it defaults to `fire`). A relative path is resolved against the config file's directory. Read at start and on SIGHUP reload. `check-config` and the reload gate refuse an unreadable or invalid file; at start it is logged and the built-in block is used |
 | `disable_system_prompt` | `false` | skip injection entirely |
@@ -1352,9 +1352,11 @@ in-memory by design, so a cold start registers a fresh queue at the server's
 including the message that triggered the turn the restart just killed.
 
 It also means an agent hosted by this relay can run
-`systemctl --user reload zulip-acp` **inline, mid-turn**, and still finish its
-reply: `ExecReload` is a bare `kill -HUP` that returns immediately, and the
-relay waits for that very turn to drain before it execs.
+`systemctl --user reload zulip-acp` **inline, mid-turn**:
+`ExecReload` is a bare `kill -HUP` that returns immediately, and the relay
+waits for that very turn to drain before it execs. A turn that outlasts the
+drain is cut, and the new image continues it about 30 s later, up to 3 cuts in
+a row. That needs `relay_mcp`; without it the topic waits for a message.
 
 A hard `restart` is still required for three things: a change to the unit file,
 a service that is stopped or dead, and the **first cutover** onto a build that

@@ -664,8 +664,9 @@ type inflightEntry struct {
 	turn   *convo.Turn
 	// started is when the turn began; Busy reports the turn age from it.
 	started time.Time
-	// resumed marks a turn that continues one a reload cut.
-	resumed bool
+	// resumes counts the reload cuts in a row this turn continues; 0 is
+	// an ordinary turn.
+	resumes int
 }
 
 // Handler implements the event side of the relay.

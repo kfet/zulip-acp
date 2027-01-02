@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,38 +48,62 @@ func (lh *loopHarness) cutTurn(t *testing.T) {
 	lh.setBlock(nil)
 }
 
-// TestReloadCutTurnResumesOnce: a turn a reload cuts says so, runs again
-// by itself with the reason, and a second cut waits for the user.
-func TestReloadCutTurnResumesOnce(t *testing.T) {
+// TestReloadCutTurnResumes: a turn a reload cuts says so and runs again by
+// itself with the reason, up to maxResumes cuts in a row. The next cut
+// waits for the user.
+func TestReloadCutTurnResumes(t *testing.T) {
 	lh, conv := cutHarness(t)
+	var hours atomic.Int64
+	lh.now = func() time.Time { return time.Now().Add(time.Duration(hours.Load()) * time.Hour) }
+	lh.h.cfg.Now = lh.now
 	lh.cutTurn(t)
 	if s := lh.allStored(); !strings.Contains(s, "I will continue") || strings.Contains(s, "superseded") {
 		t.Fatalf("stored = %q", s)
 	}
-	items := lh.store.List(chanToken("loopback"))
-	if len(items) != 1 || items[0].Text != resumeNote() || items[0].Every != 0 {
-		t.Fatalf("schedules = %+v", items)
-	}
-
-	// The successor fires it, and the next reload cuts that turn too.
-	lh.setBlock(make(chan struct{}))
-	lh.now = func() time.Time { return time.Now().Add(time.Hour) }
 	lh.run(t)
-	lh.ticks <- time.Now()
-	<-lh.a.entered
-	if p := lh.lastPrompt(); !strings.Contains(p, resumeNote()) {
-		t.Fatalf("resume prompt = %q", p)
+	for n := 1; n <= maxResumes; n++ {
+		items := lh.store.List(chanToken("loopback"))
+		if len(items) != 1 || items[0].Text != resumeNote(n) || items[0].Every != 0 {
+			t.Fatalf("resume %d: schedules = %+v", n, items)
+		}
+		if s := lh.allStored(); strings.Contains(s, "send a message to continue") {
+			t.Fatalf("resume %d: stored = %q", n, s)
+		}
+		// The successor fires it, and the next reload cuts that turn too.
+		lh.setBlock(make(chan struct{}))
+		hours.Add(1)
+		lh.ticks <- time.Now()
+		<-lh.a.entered
+		if p := lh.lastPrompt(); !strings.Contains(p, resumeNote(n)) {
+			t.Fatalf("resume %d: prompt = %q", n, p)
+		}
+		lh.h.CancelForReload()
+		lh.awaitTurnEnd(t)
 	}
-	lh.h.CancelForReload()
-	lh.awaitTurnEnd(t)
 	if n := len(lh.store.List(chanToken("loopback"))); n != 0 {
-		t.Fatalf("a resume was resumed: %d schedules", n)
+		t.Fatalf("resumed past the limit: %d schedules", n)
 	}
 	if !strings.Contains(lh.allStored(), "send a message to continue") {
 		t.Fatalf("stored = %q", lh.allStored())
 	}
 	if c, _ := lh.j.LookupID(conv.ID); c.State == nil || c.State.State != journal.StateNeedsYou {
 		t.Fatalf("state = %+v", c.State)
+	}
+}
+
+// TestResumeCount: the count crosses the exec in the text of the resume.
+func TestResumeCount(t *testing.T) {
+	for text, want := range map[string]int{
+		"check the build (Resume 2 of 3.)": 0,
+		resumeNote(1):                      1,
+		resumeNote(2):                      2,
+		resumeNote(3):                      3,
+		resumeMark + ", in older words.":   1,
+		resumeMark + " (Resume 99999999999999999999 of 3.)": maxResumes,
+	} {
+		if got := resumeCount(text); got != want {
+			t.Errorf("resumeCount(%q) = %d, want %d", text, got, want)
+		}
 	}
 }
 
@@ -93,7 +118,7 @@ func TestUserMessageTakesTheResumeOver(t *testing.T) {
 	}
 	lh.deliverTurn(t, "loopback", mention("why is this not shipped?"))
 	p := lh.lastPrompt()
-	if !strings.Contains(p, resumeNote()) || !strings.Contains(p, "why is this not shipped?") {
+	if !strings.Contains(p, resumeNote(1)) || !strings.Contains(p, "why is this not shipped?") {
 		t.Fatalf("prompt = %q", p)
 	}
 	if n := len(lh.store.List(chanToken("loopback"))); n != 0 {
@@ -170,8 +195,8 @@ func TestReloadCutRaces(t *testing.T) {
 // TestResumeOutlivesItsWording: a resume armed by an older image, with
 // other wording after the mark, is still known as one.
 func TestResumeOutlivesItsWording(t *testing.T) {
-	if !isResume(resumeNote()) {
-		t.Fatalf("the note does not open with the mark: %q", resumeNote())
+	if !isResume(resumeNote(1)) {
+		t.Fatalf("the note does not open with the mark: %q", resumeNote(1))
 	}
 	lh, conv := cutHarness(t)
 	old := resumeMark + ", in older words."

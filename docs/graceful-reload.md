@@ -66,9 +66,11 @@ the state directory.
    cancels the remaining turns (`CancelForReload`, then
    `WaitCancelled` bounded by `-drain-deadline`), and goes on. Each cut turn
    gets a one-shot schedule on disk (`Handler.CancelForReload`), so the
-   successor continues it about 30 s later, once. A user message that arrives
-   first takes the resume over. A turn that was already a resume, or a per-user
-   turn, is not resumed: its topic goes to `needs_you`. `MarkInterrupted`
+   successor continues it about 30 s later. A user message that arrives first
+   takes the resume over. A turn is resumed at most 3 times in a row
+   (`maxResumes`); the count is in the schedule text. After that, and for a
+   per-user turn or a relay with no schedule store, nothing resumes: the topic
+   goes to `needs_you`. `MarkInterrupted`
    annotates the messages of turns that did not unwind.
 4. The MCP loopback's session→token registry is read out
    (`mcphost.Host.ExportTokens`), then `cleanup()` closes the ACP agent, the
@@ -107,7 +109,8 @@ actually *blocks* — so a `dont_block` fetch does not count, and neither does a
 blocking poll on a queue that already holds events, because it returns
 immediately. The only lever is at registration: `/register` takes
 **`queue_lifespan_secs`** (capped server-side at 7 days), so the relay
-registers its queue with `-reload-drain-deadline + 5m`.
+registers its queue with `-reload-drain-deadline + 5m`, and with 10 minutes at
+least.
 
 An older server takes the request and **ignores** the parameter, reporting it
 in `ignored_parameters_unsupported` — Zulip does not fail such a request — so
@@ -302,8 +305,8 @@ worker-swapping supervisor needs has no analogue here.
 **No blocking reload.** `ExecReload` is a bare `kill`, so
 `systemctl --user reload` returns as soon as the signal is delivered. That is
 the point: an agent hosted by this relay runs the reload **inline**, mid-turn,
-and the relay then waits in step 3 for that very turn to finish before going
-anywhere. A blocking reload would deadlock exactly that case.
+and the relay then waits in step 3 for that very turn to finish, or for the
+deadline, before going anywhere. A blocking reload would deadlock exactly that case.
 
 ## Verified end to end
 
@@ -346,7 +349,8 @@ pid stable at 833097/854272 throughout):
 - `-reload-drain-deadline` / `reload_drain_seconds` (5m) — reload drain bound.
   Turns still running at the deadline are cancelled. Keep it under the server's
   queue lifespan: a server that ignores `queue_lifespan_secs` collects the
-  queue after about 10 minutes.
+  queue after about 10 minutes. Where a cut turn resumes (`relay_mcp` on), a
+  few seconds are enough: the reload then does not wait for long turns.
 - `-drain-deadline` (30s) — stop drain. Keep it under `TimeoutStopSec`.
 
 ## The config gate

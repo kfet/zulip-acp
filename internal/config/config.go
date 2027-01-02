@@ -417,7 +417,9 @@ type Config struct {
 	PromptTimeoutSeconds int `json:"prompt_timeout_seconds,omitempty"`
 	// ReloadDrainSeconds bounds how long a SIGHUP graceful reload waits
 	// for in-flight turns before it cancels them and re-execs. 0 =
-	// reload.DefaultReloadDrain (5 minutes). The -reload-drain-deadline
+	// reload.DefaultReloadDrain (5 minutes). A cut turn continues after the
+	// reload when relay_mcp is on, so a few seconds are enough there; 1 is
+	// the shortest. The -reload-drain-deadline
 	// flag, when given, wins.
 	ReloadDrainSeconds int `json:"reload_drain_seconds,omitempty"`
 

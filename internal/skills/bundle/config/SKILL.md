@@ -45,8 +45,8 @@ names, the delete bot's login) run only at start, so verify in step 4.
 systemctl --user reload zulip-acp      # Linux; launchd: see the update skill
 ```
 
-To reload the relay you run inside, see the `update` skill §4: it is safe,
-your reply survives.
+To reload the relay you run inside, see the `update` skill §4: a
+short `reload_drain_seconds` can cut your turn and resume it after the reload.
 
 If the file is invalid after all, the relay refuses the reload, keeps running
 on its current config, and posts the error into each topic with a turn in

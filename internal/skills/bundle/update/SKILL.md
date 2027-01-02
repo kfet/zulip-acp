@@ -66,8 +66,8 @@ upgrade/recycle mechanics.
 ## reload vs restart — pick the right verb
 
 > **`systemctl --user reload zulip-acp` is the default verb.** SIGHUP makes the
-> relay stop polling the Zulip event queue *without deleting it*, wait for every
-> in-flight agent turn to finish posting, and then re-exec the on-disk binary
+> relay stop polling the Zulip event queue *without deleting it*, wait up to
+> the drain deadline for in-flight agent turns to finish posting, and then re-exec the on-disk binary
 > **in place, same PID**. The queue keeps buffering server-side across the
 > window and the new image resumes it at the exact same `last_event_id`, so
 > **nothing posted during the reload is lost and nothing is delivered twice**.
@@ -374,7 +374,7 @@ way the edit has NOT taken effect until the check passes.
 
 ### 4. Reloading the relay you are running inside
 
-**Run it inline. Your reply survives.**
+**Run it inline, as the last command of your turn.**
 
 ```bash
 systemctl --user reload zulip-acp
@@ -383,10 +383,19 @@ systemctl --user reload zulip-acp
 This is the case the reload was built for. You are the agent this relay hosts,
 so your process is a child of the relay inside its cgroup — but `reload` never
 tears that cgroup down. The `ExecReload` is a bare `kill -HUP`, so the command
-returns immediately, and the relay then **waits for your turn to finish
-posting** before it re-execs. Finish your reply normally; the exec happens
-after you are done, and the user's next message is waiting in the queue the new
-image resumes.
+returns immediately, and the relay then waits for your turn to finish posting
+before it re-execs, up to the drain deadline (`reload_drain_seconds` in
+`config.json`, 5 minutes when unset).
+
+- Your turn ends in time: your reply is complete, and the user's next message
+  is waiting in the queue the new image resumes.
+- The deadline comes first: the relay cuts your turn and kills the commands it
+  still runs. The new image starts a turn about 30 s later with a note that says
+  so, up to 3 cuts in a row. Verify the reload in that turn. With `relay_mcp`
+  off nothing resumes, and the topic waits for the user.
+
+A deadline of a few seconds is normal where turns resume. Before you reload,
+finish and save all other work.
 
 Do **not** detach it, schedule it, or wrap it. No `setsid`, no `sleep N &`, no
 `systemd-run --on-active=N` transient unit. Those were workarounds for
@@ -471,7 +480,7 @@ the error and stop — do not paper over.
 - **A reload waits for the drain** — if some other conversation is mid-turn, the
   exec does not happen until that turn finishes (up to `-reload-drain-deadline`,
   5m by default). At the deadline the relay cancels the remaining turns and
-  re-execs; their messages are marked interrupted. The queue buffers throughout.
+  re-execs; they continue in the new image (§4). The queue buffers throughout.
 
 ## Finish on the FLEET, not on one host
 
