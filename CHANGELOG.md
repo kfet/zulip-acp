@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.102.1] - 2027-01-01
+
 ### Fixed
 - A turn longer than `session_idle_timeout_seconds` (30 minutes) no longer stops with "it looks wedged". The idle cleanup closed the agent session while its turn still ran. acp-kit v0.67.1.
 
